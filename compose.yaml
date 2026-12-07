@@ -1,0 +1,63 @@
+# Local development infrastructure for Outbox.
+#
+#   pnpm infra:up      start Postgres and Redis and wait until both are healthy
+#   pnpm infra:down    stop them (data is kept in named volumes)
+#   pnpm infra:reset   stop them and DELETE all local data
+#
+# Every value has a default, so no .env file is needed. To override one, copy
+# .env.example to .env (Compose reads it automatically).
+
+name: outbox
+
+services:
+  postgres:
+    # Pinned to minor + Debian release. The OS release matters: glibc collation
+    # rules change between Debian versions, and a silent change can corrupt text
+    # indexes in an existing data volume.
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-outbox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-outbox}
+      POSTGRES_DB: ${POSTGRES_DB:-outbox}
+    ports:
+      # Bound to localhost only, so the dev database isn't reachable from the LAN.
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4.12-bookworm
+    command:
+      - redis-server
+      # BullMQ requires noeviction: any other policy lets Redis silently delete
+      # queue keys under memory pressure.
+      - --maxmemory-policy
+      - noeviction
+      # AOF reduces recovery work after a restart. It is not relied on for
+      # correctness (design §10.1).
+      - --appendonly
+      - 'yes'
+      - --appendfsync
+      - everysec
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

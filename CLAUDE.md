@@ -89,6 +89,9 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 | `pnpm typecheck` | `tsc --noEmit` in every package (Turborepo) |
 | `pnpm format` / `pnpm format:check` | Prettier write / check (Markdown is excluded) |
 | `pnpm build` / `pnpm test` | Per-package build / tests (Turborepo); no packages yet |
+| `pnpm infra:up` | Start Postgres 17 + Redis 7 (`compose.yaml`) and wait until both are healthy. Needs Docker Desktop running. |
+| `pnpm infra:down` / `pnpm infra:reset` | Stop the services, keeping data / stop and **delete all local data** |
 
 - Use pnpm, never npm, inside the repo. npm refuses to run there unless the global Node is 26.14.0. Run `npm view` from outside the repo.
-- Still to come in M0.2–M0.5: `docker compose up`, migrate and seed.
+- Local services listen on `127.0.0.1` only: Postgres on 5432 (`outbox`/`outbox`, database `outbox`) and Redis on 6379. Override them in `.env` (see `.env.example`).
+- Still to come in M0.3–M0.5: server, migrate and seed.

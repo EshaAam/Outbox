@@ -38,16 +38,16 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - Exact versions are recorded in `docs/adr/0001-toolchain-and-versions.md`. ✅
 - **Design refs:** §4.1, §4.3.
 
-#### M0.2: Local infrastructure · `Ready`
-- **Scope:** `infra/compose/docker-compose.yml` with `postgres:17` and `redis:7` (`maxmemory-policy noeviction`, AOF `everysec`), healthchecks, named volumes; `.env.example`.
+#### M0.2: Local infrastructure · `Done` (2026-12-08)
+- **Scope:** root `compose.yaml` (moved from `infra/compose/`; see design v0.2.1) with `postgres:17.12-bookworm` and `redis:7.4.12-bookworm` (`maxmemory-policy noeviction`, AOF `everysec`), healthchecks, named volumes, ports bound to `127.0.0.1`; `.env.example`; `pnpm infra:up|down|reset`.
 - **Out of scope:** app containers (added in M0.3), observability profile (M6).
 - **Acceptance criteria:**
-  - `docker compose up -d` reaches `healthy` for both services.
-  - `redis-cli CONFIG GET maxmemory-policy` returns `noeviction`.
-  - `.env.example` documents every variable, and no real secrets are committed.
+  - `docker compose up -d` reaches `healthy` for both services. ✅
+  - `redis-cli CONFIG GET maxmemory-policy` returns `noeviction`. ✅
+  - `.env.example` documents every variable, and no real secrets are committed. ✅
 - **Design refs:** §10.1, §17.2.
 
-#### M0.3: Server skeleton with roles · `Backlog` (needs M0.2)
+#### M0.3: Server skeleton with roles · `Ready`
 - **Scope:** `apps/server`: NestJS on the Fastify adapter; `OUTBOX_ROLES` selects `api`, `dispatcher` or `worker` (any combination); Zod-validated config that fails fast; dev-only flags refuse to start in production; pino logging with redaction; `/healthz` and `/readyz` (Postgres check; Redis reported but not required); graceful shutdown on SIGTERM. Dispatcher and worker roles start as empty, clearly logged loops.
 - **Out of scope:** any `/v1` route, Prisma models beyond the health check, BullMQ.
 - **Acceptance criteria:**
@@ -59,7 +59,7 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - Server container added to Compose.
 - **Design refs:** §4.2, §5, §12.5 (item 6), §17.4.
 
-#### M0.4: Database package and first migration · `Backlog` (needs M0.2)
+#### M0.4: Database package and first migration · `Ready`
 - **Scope:** `packages/db`: Prisma setup (pooled vs direct URL), first migration with `uuid_generate_v7()` and `organizations`; a seed script that creates one organization (idempotent); a spike on Prisma + test-runner compatibility (P3).
 - **Out of scope:** `api_keys` (arrives in M1 with its hashing logic), events and everything else.
 - **Acceptance criteria:**
@@ -118,6 +118,21 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M0.2 Done.** Root `compose.yaml` with Postgres 17.12 and Redis 7.4.12; image tags pin the Debian release, because a glibc collation change can corrupt text indexes in an existing volume. One deviation: the file is at the repo root instead of `infra/compose/`, so `docker compose up` works from a fresh clone (design v0.2.1).
+
+  Evidence:
+  - `docker compose config --quiet` passes.
+  - `pnpm infra:up` (`up -d --wait`) brought both containers to `healthy`.
+  - Redis: `CONFIG GET` returns `maxmemory-policy noeviction`, `appendonly yes` and `appendfsync everysec`; the server is 7.4.12.
+  - Postgres: `PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1)`, timezone `Etc/UTC`, encoding `UTF8`.
+  - A Redis key and a Postgres row both survived `docker compose restart`. The probe data was removed afterwards.
+  - A `.env` with `POSTGRES_PORT=5433` changed the published port; `.env` is gitignored and `.env.example` is not.
+  - `pnpm lint`, `format:check` and `typecheck` still pass.
+
+  Follow-ups:
+  - M0.3 adds the server container to Compose.
+  - Connection-string variables arrive with the code that reads them (M0.3, M0.4).
 
 - **2026-12-07: M0.1 Done.** Workspace and toolchain created; versions and reasoning in [ADR-0001](adr/0001-toolchain-and-versions.md). Two deviations from the plan:
   - Node 26 instead of 24 (Node 26 is now the Active LTS).

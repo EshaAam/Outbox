@@ -13,6 +13,7 @@
 
 | Version | Change | Sections |
 |---|---|---|
+| v0.2.1 | Layout updated to match M0: shared TypeScript/ESLint config lives in root files instead of config packages (ADR-0001), and the Compose file is `compose.yaml` at the repo root rather than under `infra/compose/`. `infra/` keeps service config files. | §4.3 |
 | v0.2 | **Scheduler no longer holds row locks across Redis calls.** Introduced the publication lease protocol (claim → commit → publish → confirm), used by every publisher, with crash analysis. | §6.2, §9.2, §10.2, §11.5 |
 | v0.2 | **Partial Redis loss** is handled by a publication reconciler (overdue + job missing → republish). The epoch marker is now documented as detecting total loss only. Recovery targets restated. | §3, §10.4, §11.5 |
 | v0.2 | Fixed: `removeOnFail` retention could block re-publication of a job's deterministic ID for an hour. Jobs are now removed on failure. | §7.4, §10.2, §10.3 |
@@ -188,9 +189,9 @@ packages/
   contracts/         Zod schemas, API types, error codes (shared by server + dashboard)
   db/                Prisma schema, migrations, hand-written SQL
   webhooks/          Standard-Webhooks signing/verification helpers (used by server, receiver, docs)
-  tsconfig/, eslint-config/
-infra/
-  compose/           docker-compose.yml + profiles, Prometheus, Grafana, OTel collector config
+infra/               config files mounted by Compose services (Prometheus, Grafana, OTel collector)
+compose.yaml         local stack + profiles; at the root so `docker compose up` works from a fresh clone
+tsconfig.base.json, eslint.config.mjs   shared root configs (no separate config packages)
 tests/
   load/              k6 scripts
   chaos/             failure-injection scenarios + invariant checker
