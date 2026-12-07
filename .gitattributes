@@ -1,0 +1,7 @@
+# Store and check out text files with LF on every OS. Without this, Windows
+# checkouts (core.autocrlf=true) get CRLF and `prettier --check` fails in CI.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary

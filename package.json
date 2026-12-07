@@ -1,0 +1,36 @@
+{
+  "name": "outbox",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Reliable webhook delivery infrastructure: transactional outbox, signed delivery, retries, isolation, dead-lettering and replay.",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=26.14.0 <27"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.14.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "prettier": "3.10.2",
+    "turbo": "2.11.14",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
