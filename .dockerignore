@@ -1,0 +1,10 @@
+# Keep the build context small and free of secrets.
+.git
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+.env
+.env.*
+docs
+*.md

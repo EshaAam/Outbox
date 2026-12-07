@@ -13,6 +13,7 @@
 
 | Version | Change | Sections |
 |---|---|---|
+| v0.2.2 | Testing uses Vitest and Fastify `inject()` instead of Jest and Supertest: NestJS 12 ships only as ESM, and Jest's ESM support is still experimental (ADR-0002). | §4.1, §15.1 |
 | v0.2.1 | Layout updated to match M0: shared TypeScript/ESLint config lives in root files instead of config packages (ADR-0001), and the Compose file is `compose.yaml` at the repo root rather than under `infra/compose/`. `infra/` keeps service config files. | §4.3 |
 | v0.2 | **Scheduler no longer holds row locks across Redis calls.** Introduced the publication lease protocol (claim → commit → publish → confirm), used by every publisher, with crash analysis. | §6.2, §9.2, §10.2, §11.5 |
 | v0.2 | **Partial Redis loss** is handled by a publication reconciler (overdue + job missing → republish). The epoch marker is now documented as detecting total loss only. Recovery targets restated. | §3, §10.4, §11.5 |
@@ -160,7 +161,7 @@ These are **design targets to be verified by the tests in §15–16**, not measu
 | Logging | pino (`nestjs-pino`) | Structured JSON, low overhead, built-in redaction |
 | Metrics | `prom-client` → Prometheus → Grafana | Industry standard |
 | Tracing | OpenTelemetry SDK + OTLP → Tempo or Jaeger (local) / Grafana Cloud (hosted) | Vendor-neutral |
-| Testing | Jest + Supertest + **Testcontainers** + fast-check + k6 + Toxiproxy | Real PostgreSQL/Redis in integration tests, because `SKIP LOCKED` semantics cannot be mocked faithfully |
+| Testing | Vitest + Fastify `inject()` + **Testcontainers** + fast-check + k6 + Toxiproxy (Jest was replaced because NestJS 12 is ESM-only: ADR-0002) | Real PostgreSQL/Redis in integration tests, because `SKIP LOCKED` semantics cannot be mocked faithfully |
 | Monorepo | **pnpm workspaces + Turborepo** | Shared packages, cached builds, simple CI |
 | Packaging | Docker multi-stage images; Docker Compose with profiles | Portable local and hosted runtime |
 | CI/CD | GitHub Actions | Free for public repositories |
@@ -1453,9 +1454,9 @@ Browser → Next.js (session cookie, same origin) → Next.js route handlers / s
 
 | Layer | Tooling | Targets |
 |---|---|---|
-| Unit | Jest, fast-check (property-based) | Backoff math (bounds, monotonic nominal, jitter range), response classification, Retry-After parsing, signature generation/verification, SSRF IP classification (incl. v4-mapped, NAT64, decimal IPs), pattern matching, state-transition table |
-| Integration (DB) | Jest + **Testcontainers** PostgreSQL | Ingestion tx + idempotency, relay SKIP LOCKED, fan-out uniqueness, claim/fencing SQL, sweeper, retention, immutability trigger, composite FK tenant guards |
-| API | Supertest against a booted Nest app + Testcontainers | Contracts, status codes, auth/scopes, pagination, problem+json, rate limits |
+| Unit | Vitest, fast-check (property-based) | Backoff math (bounds, monotonic nominal, jitter range), response classification, Retry-After parsing, signature generation/verification, SSRF IP classification (incl. v4-mapped, NAT64, decimal IPs), pattern matching, state-transition table |
+| Integration (DB) | Vitest + **Testcontainers** PostgreSQL | Ingestion tx + idempotency, relay SKIP LOCKED, fan-out uniqueness, claim/fencing SQL, sweeper, retention, immutability trigger, composite FK tenant guards |
+| API | Fastify `inject()` against a booted Nest app + Testcontainers | Contracts, status codes, auth/scopes, pagination, problem+json, rate limits |
 | Worker | Testcontainers PG + Redis + chaos receiver | End-to-end delivery, retries, breaker, deferral, replay |
 | E2E | Docker Compose (CI job) | Full stack smoke: ingest → delivered → visible via API |
 | Chaos | Compose + Toxiproxy + failpoints + invariant checker | §15.4 |

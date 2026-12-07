@@ -23,7 +23,7 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
 |---|---|---|---|
 | P1 | Node.js version | ~~Node 24 LTS~~ → **Node 26.14.0 LTS** (decided in [ADR-0001](adr/0001-toolchain-and-versions.md)) | Node 26 became Active LTS in Oct 2026, so the plan's Node 24 assumption was out of date |
 | P2 | Package versions | Latest stable majors at the time each tool is introduced, **pinned exactly** and recorded in [ADR-0001](adr/0001-toolchain-and-versions.md) | Reproducible builds; versions change between design and code |
-| P3 | Test runner | Jest (per design), **but check Prisma compatibility in M0.4 first** | Recent Prisma majors moved toward an ESM-first generated client, which can clash with Jest's CommonJS defaults. If it does, Vitest is the fallback, recorded as an ADR. Decide with evidence, not in advance. |
+| P3 | Test runner | ~~Jest~~ → **Vitest 5.1.2** (decided in M0.3, [ADR-0002](adr/0002-server-runtime-esm-vitest-and-pool-ownership.md)) | The evidence came earlier than expected: NestJS 12 ships only as ESM, and Jest's ESM support is still experimental. |
 | P4 | Local service versions | `postgres:17` and `redis:7` images | Local must match the "PostgreSQL 17-compatible" decision (design O5) and common free-tier Redis versions |
 | P5 | First migration contents | Only what M0 needs: `uuid_generate_v7()` + `organizations` | "Tenancy in the schema from M0" means the *pattern* (`organization_id` + composite FKs on every tenant table) starts now. Each later milestone adds its own tables following it; there's no speculative schema. |
 
@@ -47,30 +47,34 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - `.env.example` documents every variable, and no real secrets are committed. ✅
 - **Design refs:** §10.1, §17.2.
 
-#### M0.3: Server skeleton with roles · `Ready`
-- **Scope:** `apps/server`: NestJS on the Fastify adapter; `OUTBOX_ROLES` selects `api`, `dispatcher` or `worker` (any combination); Zod-validated config that fails fast; dev-only flags refuse to start in production; pino logging with redaction; `/healthz` and `/readyz` (Postgres check; Redis reported but not required); graceful shutdown on SIGTERM. Dispatcher and worker roles start as empty, clearly logged loops.
-- **Out of scope:** any `/v1` route, Prisma models beyond the health check, BullMQ.
+#### M0.3: Server skeleton with roles · `Done` (2026-12-08)
+- **Scope:** `apps/server`: NestJS 12 (ESM) on the Fastify adapter; `OUTBOX_ROLES` selects any of the 7 non-empty role combinations; Zod-validated config that fails fast; dev-only flags refused in production when `true`; pino logging with tested redaction; `/healthz` and `/readyz` in every role (Postgres check; Redis deferred to M2, when it's first used); one `pg` pool owned by `DatabaseModule`; graceful shutdown with a deadline. Dispatcher and worker roles log start and stop; there are no loops yet. Decisions: [ADR-0002](adr/0002-server-runtime-esm-vitest-and-pool-ownership.md).
+- **Out of scope:** any `/v1` route, Prisma, BullMQ, Redis.
 - **Acceptance criteria:**
-  - The server starts with `api`, `dispatcher`, `worker` and `api,dispatcher,worker`, and logs which roles are active.
-  - An invalid or missing config value exits non-zero with a readable message.
-  - `NODE_ENV=production` with `OUTBOX_ALLOW_PRIVATE_TARGETS=true` refuses to start.
-  - `/readyz` returns 503 while Postgres is stopped and 200 once it's back.
-  - SIGTERM shuts down cleanly (exit code 0, pools closed).
-  - Server container added to Compose.
+  - The server starts with each role combination and logs which roles are active. ✅ (7/7 in-process; `api`, `dispatcher`, `worker` and all three in the container)
+  - An invalid or missing config value exits non-zero with a readable message that never contains secret values. ✅
+  - `NODE_ENV=production` with a dev-only flag set to `true` refuses to start; `false` is accepted. ✅
+  - `/readyz` returns 503 while Postgres is stopped and 200 once it's back, without the process crashing. ✅
+  - SIGTERM runs the shutdown hooks, closes the HTTP server and then the pool, and exits 0 within the timeout. ✅
+  - Server container added to Compose. ✅
 - **Design refs:** §4.2, §5, §12.5 (item 6), §17.4.
 
 #### M0.4: Database package and first migration · `Ready`
-- **Scope:** `packages/db`: Prisma setup (pooled vs direct URL), first migration with `uuid_generate_v7()` and `organizations`; a seed script that creates one organization (idempotent); a spike on Prisma + test-runner compatibility (P3).
+- **Scope:** `packages/db`: Prisma setup (pooled vs direct URL), first migration with `uuid_generate_v7()` and `organizations`; a seed script that creates one organization (idempotent).
+  - Prisma's adapter must reuse the server's `PG_POOL` (ADR-0002).
+  - Pin a **stable** Prisma release; npm's `latest` tag pointed to a release candidate on 2026-12-07.
+  - Revisit `pnpm deploy --legacy` once the server depends on a workspace package.
 - **Out of scope:** `api_keys` (arrives in M1 with its hashing logic), events and everything else.
 - **Acceptance criteria:**
   - `pnpm db:migrate` succeeds on an empty database, and a second run is a no-op.
   - `uuid_generate_v7()` returns a valid v7 UUID (version nibble `7`), and IDs generated later sort after earlier ones.
   - The seed script can run twice without creating a duplicate.
-  - The P3 outcome is recorded (in ADR-0001 or a new ADR).
+  - The server process still has exactly one pg pool (Prisma uses `PG_POOL`).
 - **Design refs:** §7.1, §7.3 (Organization), §9.4.
 
-#### M0.5: Test harness · `Backlog` (needs M0.3, M0.4)
-- **Scope:** test runner config across the workspace; Testcontainers helpers for Postgres (and Redis, prepared for later); three exemplar tests: one unit, one DB integration (uuid v7 ordering), one HTTP (`/readyz` via Supertest).
+#### M0.5: Test harness · `Backlog` (needs M0.4)
+- **Scope:** extend Vitest (already set up in `apps/server`) across the workspace; Testcontainers helpers for Postgres (and Redis, prepared for later); a DB integration test (uuid v7 ordering), and an HTTP test that `/readyz` returns 200 against a real Postgres, using `app.inject()`.
+  - Check whether injecting by class type works under Vitest; add `unplugin-swc` if not (ADR-0002).
 - **Acceptance criteria:**
   - `pnpm test` runs all three tests green locally with Docker running.
   - Integration tests use a throwaway container, never the dev database.
@@ -118,6 +122,36 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M0.3 Done.** `apps/server` is a NestJS 12 app with role-based modules, validated config, redacted logging, health endpoints, a single owned pg pool and graceful shutdown. Decisions are in [ADR-0002](adr/0002-server-runtime-esm-vitest-and-pool-ownership.md): the server is ESM, Vitest replaces Jest, `DatabaseModule` owns the only pool, and signals are handled by our own code. An external review's six refinements were all checked and adopted (seven combinations, `postgresql://`, explicit `false` allowed in production, pool ownership, measured shutdown, redaction tests).
+
+  Found while building:
+  - NestJS's `enableShutdownHooks()` would exit 143, not 0.
+  - An unhandled pool `'error'` would crash the process on a Postgres restart.
+  - The probe-log filter never matched under Fastify (`req.url` is rewritten).
+
+  Evidence:
+  - `pnpm test`: 4 files, 67 tests pass.
+    - Config: all 7 role combinations, both URL schemes, dev flags true/false/malformed in each environment, and no secret in any error.
+    - Role modules: all 7 combinations both as a pure mapping and as a booted app.
+    - `/readyz` returns 503 when Postgres is unreachable.
+    - The real app shuts down cleanly: exit 0, role hook runs, `pool.ended` is true, and new connections are refused.
+    - Shutdown edge cases: failed close and hung close both exit 1; a second signal is ignored.
+    - Redaction runs through real pino-http. Removing the cookie rule makes both redaction tests fail, so they aren't vacuous.
+  - `pnpm lint`, `typecheck`, `build` and `format:check` all pass, and `pnpm install --frozen-lockfile` is clean.
+  - Container (`docker compose up --build`):
+    - Server is healthy, and `/healthz` and `/readyz` return 200.
+    - The image (about 400 MB) holds only production dependencies and runs as the `node` user.
+    - Probe requests aren't logged.
+    - Single-role containers each log only their own role.
+  - Bad config in the container exits 1 for an empty `DATABASE_URL`, `OUTBOX_ROLES=api,bogus`, `PORT=abc`, a `mysql://` URL with a password (the password isn't printed) and `OUTBOX_ALLOW_PRIVATE_TARGETS=true`. With `OUTBOX_ALLOW_PRIVATE_TARGETS=false` it starts.
+  - Postgres outage: `docker compose stop postgres` made `/readyz` return 503 in about 2 s. The pool logged `57P01` on an idle connection, and the server had 0 restarts. After `start`, `/readyz` returned 200.
+  - SIGTERM: `docker compose stop server` exits **0** in 0.68 s. The log order is: shutdown started (SIGTERM), worker, dispatcher and api roles stopping, Postgres pool closed, shutdown complete. Requests afterwards are refused.
+  - `pnpm dev` with a `.env`: watch compile, all roles start, pretty logs, `/readyz` returns 200.
+
+  Not covered:
+  - A shutdown that actually overruns its deadline is only tested with fake timers, not in the container.
+  - `/readyz` returning 200 against a real database has no automated test yet; that's M0.5's Testcontainers test.
 
 - **2026-12-08: M0.2 Done.** Root `compose.yaml` with Postgres 17.12 and Redis 7.4.12; image tags pin the Debian release, because a glibc collation change can corrupt text indexes in an existing volume. One deviation: the file is at the repo root instead of `infra/compose/`, so `docker compose up` works from a fresh clone (design v0.2.1).
 

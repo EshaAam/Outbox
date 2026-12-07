@@ -1,8 +1,11 @@
-# Local development infrastructure for Outbox.
+# Local stack for Outbox.
 #
-#   pnpm infra:up      start Postgres and Redis and wait until both are healthy
-#   pnpm infra:down    stop them (data is kept in named volumes)
-#   pnpm infra:reset   stop them and DELETE all local data
+#   docker compose up --build   the whole stack: Postgres, Redis and the server
+#                               (all roles in one process)
+#   pnpm infra:up               only Postgres and Redis, for running the server
+#                               from source with `pnpm dev`
+#   pnpm infra:down             stop everything (data is kept in named volumes)
+#   pnpm infra:reset            stop everything and DELETE all local data
 #
 # Every value has a default, so no .env file is needed. To override one, copy
 # .env.example to .env (Compose reads it automatically).
@@ -56,6 +59,37 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    image: outbox-server:dev
+    environment:
+      OUTBOX_ROLES: ${OUTBOX_ROLES:-api,dispatcher,worker}
+      DATABASE_URL: postgres://${POSTGRES_USER:-outbox}:${POSTGRES_PASSWORD:-outbox}@postgres:5432/${POSTGRES_DB:-outbox}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
+    ports:
+      - '127.0.0.1:${SERVER_PORT:-3000}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The slim image has no curl; Node's built-in fetch does the job.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    # Longer than SHUTDOWN_TIMEOUT_MS, so the app's own deadline fires before
+    # Docker escalates to SIGKILL.
+    stop_grace_period: 15s
     restart: unless-stopped
 
 volumes:

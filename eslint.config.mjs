@@ -28,6 +28,10 @@ export default defineConfig(
         tsconfigRootDir: import.meta.dirname,
       },
     },
+    rules: {
+      // NestJS modules are empty classes whose meaning lives in the decorator.
+      '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],
+    },
   },
 
   // Plain JS config files have no tsconfig, so type-aware rules cannot run on them.
