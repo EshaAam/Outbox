@@ -1,0 +1,28 @@
+// Prisma owns the schema and migrations, plus simple CRUD. Concurrency-critical
+// queries (SKIP LOCKED claims, fan-out, publication, sweeper) are hand-written
+// SQL in this package, each with an integration test (CLAUDE.md).
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  // The repo compiles with moduleResolution nodenext, which requires .js
+  // extensions on relative imports.
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// The tenant boundary (design §7.3). Retention and quota columns arrive with
+/// the milestones that use them (M1.7, M2, M3+), not before.
+model Organization {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("organizations")
+}

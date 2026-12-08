@@ -59,24 +59,24 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - Server container added to Compose. ✅
 - **Design refs:** §4.2, §5, §12.5 (item 6), §17.4.
 
-#### M0.4: Database package and first migration · `Ready`
-- **Scope:** `packages/db`: Prisma setup (pooled vs direct URL), first migration with `uuid_generate_v7()` and `organizations`; a seed script that creates one organization (idempotent).
-  - Prisma's adapter must reuse the server's `PG_POOL` (ADR-0002).
-  - Pin a **stable** Prisma release; npm's `latest` tag pointed to a release candidate on 2026-12-07.
-  - Revisit `pnpm deploy --legacy` once the server depends on a workspace package.
-- **Out of scope:** `api_keys` (arrives in M1 with its hashing logic), events and everything else.
+#### M0.4: Database package and first migration · `Done` (2026-12-08)
+- **Scope:** `packages/db`: Prisma 7.10.1 (stable; `latest` was an RC); pooled vs direct URL; the first migration with `uuid_generate_v7()` (PG18 wrapper or PG17 implementation) and a minimal `organizations` table; an idempotent seed; `createPrismaClient(pool)`; Testcontainers integration tests on PG17 and PG18 (moved forward from M0.5); and an `allowBuilds` policy for install scripts. Decisions are in [ADR-0003](adr/0003-database-package-prisma-uuidv7-and-install-scripts.md).
+- **Out of scope:** `api_keys` (arrives in M1 with its hashing logic), events and everything else; wiring Prisma into the server (M1.2, its first user).
 - **Acceptance criteria:**
-  - `pnpm db:migrate` succeeds on an empty database, and a second run is a no-op.
-  - `uuid_generate_v7()` returns a valid v7 UUID (version nibble `7`), and IDs generated later sort after earlier ones.
-  - The seed script can run twice without creating a duplicate.
-  - The server process still has exactly one pg pool (Prisma uses `PG_POOL`).
+  - `pnpm db:migrate` succeeds on an empty database, and a second run is a no-op. ✅
+  - `uuid_generate_v7()` returns a valid v7 UUID, and IDs from separate calls sort in creation order (exact guarantee in ADR-0003). ✅ on PG17 and PG18
+  - The seed script can run twice without creating a duplicate. ✅
+  - A Prisma client runs on the pool it's given and never closes it, so a process has one pool. ✅ The server will use it from M1.2.
 - **Design refs:** §7.1, §7.3 (Organization), §9.4.
 
-#### M0.5: Test harness · `Backlog` (needs M0.4)
-- **Scope:** extend Vitest (already set up in `apps/server`) across the workspace; Testcontainers helpers for Postgres (and Redis, prepared for later); a DB integration test (uuid v7 ordering), and an HTTP test that `/readyz` returns 200 against a real Postgres, using `app.inject()`.
-  - Check whether injecting by class type works under Vitest; add `unplugin-swc` if not (ADR-0002).
+#### M0.5: Test harness · `Ready`
+- **Scope (reduced; Vitest and the Postgres Testcontainers setup arrived in M0.3 and M0.4):**
+  - Let `apps/server` tests use a real, migrated Postgres container, reusing the `packages/db` helper instead of copying it.
+  - An HTTP test that `/readyz` returns 200 against that database (`app.inject()`).
+  - Check whether injecting by class type works under Vitest's transformer; add `unplugin-swc` if not (ADR-0002).
+  - A Redis helper is **not** included; it arrives with BullMQ in M2.
 - **Acceptance criteria:**
-  - `pnpm test` runs all three tests green locally with Docker running.
+  - `pnpm test` runs the server's real-database tests green with Docker running.
   - Integration tests use a throwaway container, never the dev database.
   - A deliberately broken assertion fails the run (proves the harness isn't vacuous); revert it afterwards.
 - **Design refs:** §15.1.
@@ -122,6 +122,36 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M0.4 Done.** `packages/db` added, with Prisma 7.10.1, the first migration, a seed, `createPrismaClient(pool)` and Testcontainers tests on PG17 and PG18. Decisions are in [ADR-0003](adr/0003-database-package-prisma-uuidv7-and-install-scripts.md). Two approved deviations from the plan: `organizations` starts with only the columns used now, and Testcontainers arrived here instead of in M0.5.
+
+  Found while building:
+  - pnpm 12 fails the install on install scripts nobody decided on, which led to the `allowBuilds` policy.
+  - Prisma 7 no longer reads `.env` by itself.
+  - The CLI's update banner recommends the 8.0 release candidate; it's ignored.
+
+  Evidence:
+  - Local dev database (empty, 0 tables): `pnpm db:migrate` reported "Applying migration `20261207213104_init` … All migrations have been successfully applied." A second run reported "No pending migrations to apply."
+    - The catalog shows `organizations` and `_prisma_migrations`, with `uuid_generate_v7` in `plpgsql` (the PG17 branch).
+  - `pnpm db:seed` run twice returned the same organization ID, and the table has exactly one row. The ID's version nibble is 7.
+  - `prisma migrate diff --from-config-datasource --to-schema …` reported "No difference detected."
+  - `pnpm test`: the server's 67 tests and the database package's 19 pass. The cold database run took about 60 s, mostly image downloads.
+    - UUIDs, on both PG17 and PG18: the server version is the expected major, and the implementation language is right for it (`plpgsql`, or a `sql` wrapper around `uuidv7()`).
+    - 1,000 unique valid IDs; the embedded time is within one second of the database clock; 200 separate calls sort in creation order; the column default works.
+    - The migration's second run is a no-op; the exact columns are checked; duplicate slugs are rejected (`23505`).
+    - Prisma uses the given pool (`totalCount` goes from 0 to more than 0), and `$disconnect()` leaves it open and working.
+    - The seed is idempotent.
+  - Mutation check:
+    - Setting the version byte to `0x60` failed the two PG17 UUID tests; PG18 was unaffected, which proves the branches are tested separately.
+    - Setting `disposeExternalPool: true` failed the pool test.
+    - Both changes were reverted byte-for-byte.
+  - `pnpm install --frozen-lockfile`, `lint`, `format:check`, `typecheck` and `build` all pass.
+  - After the run, no Testcontainers containers were left behind.
+
+  Follow-ups:
+  - M1.2 wires `createPrismaClient(PG_POOL)` into the server.
+  - The server's Docker build then needs `@outbox/db` built, and `pnpm deploy --legacy` needs another look.
+  - Retention and quota columns arrive with their milestones.
 
 - **2026-12-08: M0.3 Done.** `apps/server` is a NestJS 12 app with role-based modules, validated config, redacted logging, health endpoints, a single owned pg pool and graceful shutdown. Decisions are in [ADR-0002](adr/0002-server-runtime-esm-vitest-and-pool-ownership.md): the server is ESM, Vitest replaces Jest, `DatabaseModule` owns the only pool, and signals are handled by our own code. An external review's six refinements were all checked and adopted (seven combinations, `postgresql://`, explicit `false` allowed in production, pool ownership, measured shutdown, redaction tests).
 

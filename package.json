@@ -23,6 +23,9 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "db:migrate": "pnpm --filter @outbox/db migrate",
+    "db:migrate:dev": "pnpm --filter @outbox/db migrate:dev",
+    "db:seed": "pnpm --filter @outbox/db seed",
     "infra:up": "docker compose up -d --wait postgres redis",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes"

@@ -12,6 +12,8 @@ export default defineConfig(
     '**/coverage/',
     '**/.next/',
     '**/.turbo/',
+    // Prisma client, generated from the schema.
+    '**/src/generated/',
   ]),
 
   eslint.configs.recommended,

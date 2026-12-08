@@ -1,3 +1,17 @@
 packages:
   - apps/*
   - packages/*
+
+# Dependency install scripts run only when listed here as true. pnpm fails the
+# install when an unlisted package wants to run one, so every new script is an
+# explicit, reviewed decision (install scripts are a common supply-chain attack path).
+allowBuilds:
+  # Downloads the schema engine binary that `prisma migrate` needs.
+  prisma: true
+  '@prisma/engines': true
+  # Native extras for Docker over SSH (via testcontainers -> ssh2). We use the
+  # local Docker socket or pipe, and ssh2 falls back to pure JS without them.
+  ssh2: false
+  cpu-features: false
+  # Its postinstall only prints a version notice.
+  protobufjs: false

@@ -93,8 +93,13 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 | `docker compose up --build` | The whole stack in containers: Postgres, Redis and the server with all roles on `127.0.0.1:3000` |
 | `pnpm infra:up` | Only Postgres 17 + Redis 7, waiting until both are healthy. Needs Docker Desktop running. |
 | `pnpm infra:down` / `pnpm infra:reset` | Stop everything, keeping data / stop and **delete all local data** |
+| `pnpm db:migrate` | Apply pending migrations (`prisma migrate deploy`); a second run does nothing. Reads `DATABASE_URL`, or `DIRECT_DATABASE_URL` when set, from `.env`. |
+| `pnpm db:migrate:dev` | Create a new migration from schema changes (`prisma migrate dev`). Never edit a migration that has been applied. |
+| `pnpm db:seed` | Create the demo organization; safe to run repeatedly |
 
 - Use pnpm, never npm, inside the repo. npm refuses to run there unless the global Node is 26.14.0. Run `npm view` from outside the repo.
 - Local services listen on `127.0.0.1` only: Postgres on 5432 (`outbox`/`outbox`, database `outbox`) and Redis on 6379. Override them in `.env` (see `.env.example`).
 - The server is ESM (NestJS 12 ships only as ESM), so relative imports end in `.js`. Inject dependencies through explicit tokens (`@Inject(PG_POOL)`). Postgres access goes through the single `PG_POOL`; never create another pool (ADR-0002).
-- Still to come in M0.4–M0.5: migrate and seed.
+- Prisma is pinned to stable **7.10.1**; ignore the CLI's banner suggesting the 8.0 release candidate. Get a client only through `createPrismaClient(pool)` from `@outbox/db`. The generated client lives in `packages/db/src/generated/` (gitignored; recreated on install and build). See ADR-0003.
+- Database tests use Testcontainers (PG17 and PG18), never the dev database, so Docker must be running for `pnpm test`.
+- A dependency that wants to run an install script fails `pnpm install` until it is allowed or denied in `pnpm-workspace.yaml` under `allowBuilds`. Ask before allowing one.
