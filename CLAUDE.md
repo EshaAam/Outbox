@@ -97,6 +97,7 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 | `pnpm db:migrate:dev` | Create a new migration from schema changes (`prisma migrate dev`). Never edit a migration that has been applied. |
 | `pnpm db:seed` | Create the demo organization; safe to run repeatedly |
 
+- **CI** (`.github/workflows/ci.yml`) runs the same commands on every push to `main` and on pull requests: lint, format check, typecheck, build, test, plus a migration and schema-drift job. Third-party actions are pinned to commit SHAs. To upgrade one, resolve the new tag to its commit (peel annotated tags) and update the `# vX.Y.Z` comment too.
 - Use pnpm, never npm, inside the repo. npm refuses to run there unless the global Node is 26.14.0. Run `npm view` from outside the repo.
 - Local services listen on `127.0.0.1` only: Postgres on 5432 (`outbox`/`outbox`, database `outbox`) and Redis on 6379. Override them in `.env` (see `.env.example`).
 - The server is ESM (NestJS 12 ships only as ESM), so relative imports end in `.js`. Inject dependencies through explicit tokens (`@Inject(PG_POOL)`). Postgres access goes through the single `PG_POOL`; never create another pool (ADR-0002).

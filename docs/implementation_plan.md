@@ -81,8 +81,12 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - A deliberately broken assertion fails the run (proves the harness isn't vacuous); revert it afterwards. ✅
 - **Design refs:** §15.1.
 
-#### M0.6: CI · `Ready` (the GitHub remote exists)
-- **Scope:** `.github/workflows/ci.yml`: install (pnpm cache) → lint → typecheck → test (Testcontainers on `ubuntu-latest`) → `prisma migrate diff` drift check.
+#### M0.6: CI · `Review` (workflow written; waiting for its first run on GitHub)
+- **Scope:** `.github/workflows/ci.yml`, with two parallel jobs.
+  - **checks:** install (pnpm store cache) → lint → format check → typecheck → build → test (Testcontainers on `ubuntu-latest`).
+  - **migrations:** a Postgres 17 service; migrate an empty database, check a second run applies nothing, then the `prisma migrate diff --exit-code` drift check.
+  - Actions are pinned to commit SHAs, `permissions: contents: read`, and runs on the same ref cancel each other.
+  - The repo is public, so GitHub Actions minutes are free ($0 rule).
 - **Acceptance criteria:**
   - The workflow runs green on a push to `main`.
   - A lint error makes it fail (verified once, then reverted).
