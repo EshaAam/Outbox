@@ -226,12 +226,21 @@ flowchart LR
   - With Redis stopped, ingestion keeps working, still bounded by the in-memory limiter, and no request waits on Redis longer than the command timeout.
   - `/readyz` stays 200 and shows `redis: down`.
 
-#### M1.8: Milestone exit: tenant isolation, README quickstart · `Backlog` (needs M1.5–M1.7)
+#### M1.8: Milestone exit: tenant isolation, README quickstart · `Done` (2026-12-09)
 - **Scope:**
   - A cross-tenant test matrix over every M1 route.
   - A README quickstart: `infra:up` → migrate → seed → create an API key → `curl` an event → list it.
   - Exit evidence recorded here.
-- **Acceptance criteria:** the M1 exit criteria above, demonstrated by tests and a scripted quickstart run.
+- **Acceptance criteria:** the M1 exit criteria above, demonstrated by tests and a scripted quickstart run. ✅
+
+**M1 exit evidence:**
+
+| Exit criterion | Evidence |
+|---|---|
+| Concurrent idempotency | M1.5: 50 parallel requests with one key create exactly one event and one outbox row; one 202 and 49 replayed 200s, all with the same ID |
+| Atomicity | M1.4: event and outbox rows share one `xmin`; with a fault injected after the event insert, neither row exists |
+| A second organization can't read the first's events | M1.8: the cross-tenant matrix (8 tests) covers every registered route and fails when any new route lacks a case. Mutation checks: removing the organization filter from either read query fails it |
+| A producer can submit and read events | M1.8: the README quickstart, run step by step on a clean `.env` |
 
 ### Dependency order
 
@@ -257,6 +266,20 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.8 done (committed 2026-12-09). M1 complete.**
+  - **Cross-tenant matrix (`apps/server/src/cross-tenant.integration.test.ts`, 8 tests).** Organization B, with a fully scoped key of its own, aims every route at organization A's data:
+    - `GET /v1/events/:id` on A's events returns a 404 identical (apart from `request_id`) to the one for an ID that never existed, and A can still read them;
+    - `GET /v1/events` never lists A's events, filtering by A's unique event type returns an empty page, and A's `next_cursor` replayed by B moves only through B's events;
+    - `POST /v1/events` with A's `Idempotency-Key` and body creates a new event in B (202, not a replay), and its `Location` is a 404 for A;
+    - an `organization_id` in the body is rejected with 400, and neither organization's event count changes.
+  - **The matrix can't silently fall behind.** The first test records every route Fastify registers and requires each to be either public (`/healthz`, `/readyz`) or in the matrix.
+  - **Mutation checks, all reverted:** removing the organization filter from `getEvent()` failed 2 matrix tests; from `listEvents()`, 3.
+  - **A test-infrastructure bug, found by those checks:** the first time, both mutations passed, because server tests loaded `@outbox/db` from its `dist/` rather than from source. `pnpm test` was safe because Turborepo builds first, but a direct `vitest run` tested stale code. The server's Vitest config now resolves the `@outbox/source` condition, recorded as an amendment to ADR-0004. Only the global setup, which is test harness code, still loads `dist/`. Rechecked with a current `dist/` and only the source mutated: `@outbox/db` and `@outbox/contracts` mutations each fail tests.
+  - **README:** what Outbox is, an honest status (nothing is delivered to endpoints until M2/M3), the quickstart, development commands, layout and stack.
+  - **Quickstart, run as written:** `.env` from `.env.example` → `pnpm infra:up` → `pnpm db:migrate` ("No pending migrations to apply." on this machine) → `pnpm db:seed` → `pnpm api-key:create` (key printed once) → `pnpm dev` (ready in about 3 s, `{postgres: up, redis: up}`) → POST 202 with `Location` and `RateLimit-*` headers → the same POST again 200 with `idempotent-replayed: true` and the same ID → list and detail return it → no key returns 401 problem+json. Then the server and containers were stopped, and the temporary `.env` was removed.
+
+  Evidence: `pnpm format:check`, `pnpm lint`, `pnpm typecheck` and `pnpm build` exit 0. `pnpm test`: contracts 69, db 50, server 268 (387 in total), all passing.
 
 - **2026-12-08: M1.7 done.** Ingestion rate limiting.
   - **New dependencies, pinned:**
