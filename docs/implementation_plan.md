@@ -106,16 +106,147 @@ flowchart LR
 
 ---
 
-## M1: Ingestion and transactional outbox (outline; broken down when M0 is done)
+## M1: Ingestion and transactional outbox
 
-- M1.1 Error handling: problem+json, request IDs, `/v1` routing conventions
-- M1.2 API keys: table, generation, peppered hash, prefix lookup, scopes, guard that resolves the organization; seed adds one key
-- M1.3 `events` + `outbox_messages` tables (tenancy pattern)
-- M1.4 `POST /v1/events`: validation, payload limits, atomic event + outbox insert
-- M1.5 Ingestion idempotency (`Idempotency-Key`, request hash, concurrent-request test)
-- M1.6 `GET /v1/events` (+ detail) with keyset pagination
-- M1.7 Ingestion rate limiting with a Redis-down fallback
-- Exit: concurrent idempotency and atomicity tests pass; a second org cannot read the first's events.
+**Goal:** a producer with an API key can submit events and read them back. Each accepted event is stored in the same transaction as its outbox message. Retries with an `Idempotency-Key` never create duplicates. One organization can never see another's events.
+
+**Exit criteria (design §18.2):** concurrent-idempotency and atomicity tests pass; a second organization can't read the first's events.
+
+**Design refs:** §7.3 (API Key, Event, Outbox Message), §9.1, §11.3, §12.1, §12.2, §12.6, §13.1–13.3.
+
+### Decisions for M1
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Problem `type` URIs point to `docs/errors.md` in this repo**, not `docs.outbox.dev` | The project owns no domain ($0 rule), and an RFC 9457 `type` should be a URI we control. A GitHub URL is real, dereferenceable and free. The design's example changes (revision row). |
+| D2 | **TypeID is implemented in-house** as a pure function, tested against the spec's official test vectors | `typeid-js` was last published in February 2025. The encoding is a small, fixed algorithm (base32 of 128 bits) with official valid/invalid vectors, which makes it a good fit for a pure, unit-tested function, and saves a stale runtime dependency. |
+| D3 | **A small Zod validation pipe in the server**, not `nestjs-zod` | It's about 20 lines, uses the schemas from `packages/contracts` directly, and outputs our problem+json format. One less dependency between us and NestJS 12 ESM. |
+| D4 | **Columns arrive with their first user** (P5, as for `organizations`) | `events.dispatched_at` and `fanout_count`, and the outbox relay columns (`processed_at`, `available_at`, `relay_attempts`, `last_error`, plus its partial index), are written only by the relay, so they arrive in M2. `traceparent` arrives with tracing (M6). `api_keys.created_by_user_id` arrives with users (M5). |
+| D5 | **API keys are created with a CLI**, not an API | The design gives key management to dashboard admins (session auth, M5), and a key must never be able to mint keys. Until then, `pnpm api-key:create` prints a key once. The seed can't reprint a key's plaintext, so the seed doesn't create keys. |
+| D6 | **Rate limits come from config, the same for every organization** | Per-organization overrides (`organizations.max_events_per_minute`) only matter for hosted-demo quotas (M7). |
+| D7 | **Malformed or wrong-prefix IDs return 404**, like a cross-tenant ID | A single "not found" answer reveals nothing about which IDs exist. |
+
+**New runtime dependencies (asked for here, installed in their task):** `rate-limiter-flexible` and `ioredis` for M1.7. Both are long-maintained, with releases in December 2026; exact versions are pinned when installed. Nothing else is needed: TypeID, base62 and canonical JSON are in-house pure functions, and hashing uses `node:crypto`.
+
+### Tasks
+
+#### M1.1: Error model, request IDs and `/v1` conventions · `Done` (2026-12-08)
+- **Scope:**
+  - A global exception filter that turns every error into RFC 9457 `application/problem+json` with a stable `code` and the `request_id`.
+  - Unknown errors return a generic 500 that never leaks internal messages; the details are logged with the request ID.
+  - A typed error catalogue in code, mirrored in `docs/errors.md`.
+  - Request IDs: accept a well-formed inbound `x-request-id` (at most 128 safe characters), otherwise generate `req_<uuid>`; echo it in the response header and include it in every log line.
+  - Fastify `bodyLimit` of 256 KiB, returning 413 `payload_too_large`. Malformed JSON returns 400 `malformed_json`, an unsupported content type 415, and unknown routes 404 `not_found`.
+  - `/v1` route prefix convention.
+- **Out of scope:** any real `/v1` endpoint (M1.4); authentication (M1.2).
+- **Acceptance criteria:**
+  - Every error path above returns problem+json with the right status and `code`, and its `request_id` matches the `x-request-id` header. Tested with `inject()`, using a test-only controller. ✅
+  - A thrown `Error('secret detail')` returns a 500 whose body doesn't contain the message. ✅
+  - An inbound `x-request-id` with bad characters or excess length is replaced, not echoed. ✅
+
+#### M1.2: API keys and the authentication guard · `Ready`
+- **Scope:**
+  - Migration: an `api_keys` table with `id`, `organization_id` (FK), `name`, `lookup_prefix` (unique), `key_hash bytea`, `scopes text[]` (CHECK: known scopes only), `created_at`, `expires_at`, `revoked_at`, `last_used_at`, and `UNIQUE (organization_id, id)` as the composite-FK target.
+  - Pure functions: key generation in the form `obx_sk_<8-char lookup>_<32-char base62>`, using `crypto.randomBytes` with rejection sampling so there's no modulo bias; `HMAC-SHA256(pepper, key)`; format parsing.
+  - New required config `OUTBOX_API_KEY_PEPPER` (at least 32 bytes). Production refuses the documented development value.
+  - `ApiKeyGuard` and a `@RequireScopes()` decorator. The guard parses `Authorization: Bearer`, looks the key up by prefix, and compares with `timingSafeEqual`. It rejects revoked or expired keys, returning 401 `invalid_credentials` (one code, so a caller can't enumerate keys) with `WWW-Authenticate: Bearer`, and 403 `insufficient_scope` for a missing scope. It attaches the `AuthContext { organizationId, apiKeyId, scopes }` taken from the key, never from the request.
+  - `last_used_at` is written at most once per minute per key (an in-process throttle plus a conditional `UPDATE`).
+  - `pnpm api-key:create --org <slug> --name <name> --scopes <list>` prints the key once.
+  - Prisma is wired into the server for the first time, through `createPrismaClient(PG_POOL)`.
+  - The Docker image now builds and ships `@outbox/db`.
+- **Acceptance criteria:**
+  - Real-database tests for: a valid key; a missing header; a malformed header; the right prefix with the wrong secret; a revoked key; an expired key (each 401); a missing scope (403); and the organization being resolved from the key.
+  - The key never appears in logs. The plaintext exists only in the CLI's one-time output.
+  - Generation property tests: format regex, alphabet, and uniqueness over 10,000 keys.
+  - The server image still builds, starts and passes `/readyz`.
+
+#### M1.3: `events` and `outbox_messages` tables · `Backlog` (needs M1.2)
+- **Scope:**
+  - Migration for `events`: `id`, `organization_id`, `event_type` (CHECK against the §7.3 regex), `payload jsonb`, `payload_bytes` (CHECK ≤ 262144), `idempotency_key` (CHECK 1–255 characters), `request_hash bytea`, `api_key_id`, `occurred_at`, `created_at`.
+    - Composite FK `(organization_id, api_key_id) → api_keys (organization_id, id)`.
+    - Partial `UNIQUE (organization_id, idempotency_key) WHERE idempotency_key IS NOT NULL`.
+    - Index `(organization_id, created_at DESC, id DESC)`, plus `UNIQUE (organization_id, id)` for later composite FKs.
+  - Migration for `outbox_messages`: `id bigint GENERATED ALWAYS AS IDENTITY`, `kind` (CHECK `'event.created'`), `organization_id`, `aggregate_id`, `created_at`, with composite FK `(organization_id, aggregate_id) → events`.
+- **Acceptance criteria:** real-database tests show that the database itself rejects:
+  - an invalid event type;
+  - an oversized `payload_bytes`;
+  - a duplicate `(organization, idempotency_key)`, while the same key in another organization is allowed;
+  - an event whose `api_key_id` belongs to another organization (composite FK);
+  - an outbox row pointing at another organization's event.
+
+#### M1.4: `POST /v1/events` · `Backlog` (needs M1.3)
+- **Scope:**
+  - Create `packages/contracts` with Zod schemas for the ingest request and response, the event-type rule, and the problem shape.
+  - Server-side Zod pipe (D3).
+  - TypeID in-house (D2), tested against the official vectors, so public IDs are `evt_…`.
+  - Payload rules: `data` must be a JSON object of at most 256 KiB (measured as serialized UTF-8 bytes), with nesting no deeper than 32 levels.
+  - Hand-written SQL `ingestEvent()` in `packages/db`: one transaction that inserts the event and then its outbox row (§9.1).
+  - The response is 202 with a `Location` header and the §13.3 body. Requires the `events:write` scope.
+- **Acceptance criteria:**
+  - A 202 response leaves exactly one event and one outbox row, and both rows show the **same `xmin`** (the ID of the transaction that wrote them), which proves they were written in one transaction.
+  - **Atomicity:** with a fault injected after the event insert, neither row exists afterwards.
+  - Validation errors return 400 problem+json with `errors[].path`. An oversized body returns 413, and an over-deep payload returns 400.
+
+#### M1.5: Ingestion idempotency · `Backlog` (needs M1.4)
+- **Scope:**
+  - An `Idempotency-Key` header of 1–255 printable ASCII characters.
+  - `request_hash` = SHA-256 of a canonical JSON form of `{type, data, occurred_at}` (sorted keys; a pure function).
+  - On a conflict, load the existing event:
+    - same hash: 200, the original body and `Idempotent-Replayed: true`;
+    - different hash: 422 `idempotency_key_reused`.
+  - Keys are scoped per organization.
+- **Acceptance criteria:**
+  - **Concurrency:** 50 parallel requests with the same key create exactly one event and one outbox row. Every response carries the same event ID: exactly one 202 and 49 replayed 200s.
+  - The same key with a different body returns 422.
+  - The same key used by two organizations creates two independent events.
+  - Canonicalization: key order and whitespace don't change the hash.
+
+#### M1.6: `GET /v1/events` and `GET /v1/events/{id}` · `Backlog` (needs M1.4)
+- **Scope:**
+  - Keyset pagination on `(created_at DESC, id DESC)` with an opaque cursor.
+    - **The cursor carries Postgres's full-microsecond timestamp.** A JavaScript `Date` has only millisecond precision, so a millisecond cursor would skip or repeat rows created within the same millisecond.
+  - `limit` from 1 to 100 (default 50), plus the `type`, `created_after` and `created_before` filters.
+  - The detail endpoint returns the payload; the delivery summary is added in M2 as a new field, which doesn't break the contract.
+  - Requires the `events:read` scope. Every query is filtered by the guard's `organizationId`.
+- **Acceptance criteria:**
+  - Paging through N events created within the same millisecond returns each event exactly once.
+  - A malformed or tampered cursor returns 400 `invalid_cursor`.
+  - Organization B gets 404 for organization A's event ID and never sees A's events in a list. Malformed IDs also return 404.
+
+#### M1.7: Ingestion rate limiting · `Backlog` (needs M1.4)
+- **Scope:**
+  - Pin `rate-limiter-flexible` and `ioredis`.
+  - Per-key and per-organization limits on `POST /v1/events`, set by config (D6).
+  - Redis client with `enableOfflineQueue: false` and a short command timeout. `insuranceLimiter`, an in-memory per-process limiter, takes over when Redis fails (design §12.6: ingestion must not depend on Redis).
+  - 429 problem+json with `Retry-After` and `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`.
+  - New config `REDIS_URL`.
+  - `/readyz` starts reporting `checks.redis` without making it required.
+- **Acceptance criteria** (Testcontainers Redis):
+  - Exceeding the limit returns 429 with those headers.
+  - With Redis stopped, ingestion keeps working, still bounded by the in-memory limiter, and no request waits on Redis longer than the command timeout.
+  - `/readyz` stays 200 and shows `redis: down`.
+
+#### M1.8: Milestone exit: tenant isolation, README quickstart · `Backlog` (needs M1.5–M1.7)
+- **Scope:**
+  - A cross-tenant test matrix over every M1 route.
+  - A README quickstart: `infra:up` → migrate → seed → create an API key → `curl` an event → list it.
+  - Exit evidence recorded here.
+- **Acceptance criteria:** the M1 exit criteria above, demonstrated by tests and a scripted quickstart run.
+
+### Dependency order
+
+```mermaid
+flowchart LR
+    A[M1.1 Errors] --> B[M1.2 API keys]
+    B --> C[M1.3 Tables]
+    C --> D[M1.4 POST /v1/events]
+    D --> E[M1.5 Idempotency]
+    D --> F[M1.6 GET events]
+    D --> G[M1.7 Rate limiting]
+    E --> H[M1.8 Exit]
+    F --> H
+    G --> H
+```
 
 ## Later milestones
 
@@ -126,6 +257,25 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1 planned; M1.1 Done.** M1 is broken into eight tasks with decisions D1–D7 (above).
+  - **M1.1:** every error becomes RFC 9457 problem+json with a stable `code` (catalogue in `apps/server/src/http/errors.ts`, documented in `docs/errors.md`).
+  - Request IDs are validated, echoed and shared with pino.
+  - Fastify `bodyLimit` is 256 KiB.
+  - `fastify` became a direct dependency, pinned to 5.12.8, the version `@nestjs/platform-fastify` already installs; this was needed to import its types.
+  - Design v0.2.3: problem `type` URIs point to this repo.
+
+  Found while building:
+  - **Nest's Fastify adapter wraps Fastify's 4xx errors in an `HttpException`, with the original as `cause`.** The first version of the mapping looked only at the outer exception, so malformed JSON came back as `bad_request`. The unit tests had passed, because they used raw Fastify errors; the HTTP tests failed first and are the regression tests. The mapping now also checks `cause`, and unit tests cover the wrapped form.
+  - `/readyz` used to throw `ServiceUnavailableException`, which the new filter would have turned into a problem+json 500. Health bodies are an orchestrator contract, so `/readyz` now sets 503 itself. Its existing tests still pass.
+  - Unexpected errors are logged with only `name`, `message`, `code` and `stack`, not the whole error object, because pg errors carry `detail` and `where` fields that can contain row values.
+
+  Evidence:
+  - The server has 9 test files. `src/http` and `app.test.ts` together pass 58 tests, including:
+    - unknown route 404, malformed and empty JSON 400, XML 415, a 256 KiB + overhead body 413 while one just under the limit is accepted, ApiError with field errors, and a 500 whose body doesn't contain the thrown message;
+    - an inbound ID echoed in the header and the body, an unsafe 200-character ID replaced, a generated ID on 200 responses, and IDs unique per request;
+    - unit tests for every mapping branch, including the Nest-wrapped Fastify errors.
+  - Real server (`node dist/main.js`, `OUTBOX_ROLES=api`): `GET /v1/nope` with `x-request-id: manual-check-77` returned 404 `application/problem+json` with header and `request_id` both `manual-check-77`. The pino log line showed `req.id = manual-check-77` and status 404. `/readyz` returned 200.
 
 - **2026-12-08: M0.6 Done. M0 complete.** GitHub Actions CI runs on every push to `main` and on pull requests. Both M0 exit criteria are now met: `docker compose up` boots all roles (M0.3), and CI is green.
 

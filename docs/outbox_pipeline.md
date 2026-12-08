@@ -13,6 +13,7 @@
 
 | Version | Change | Sections |
 |---|---|---|
+| v0.2.3 | Problem `type` URIs point to `docs/errors.md` in the public repository instead of an unowned `docs.outbox.dev` domain ($0 rule: no purchased domain). Request IDs are `req_<uuid>`, or a safe client-supplied `x-request-id`. | §13.1 |
 | v0.2.2 | Testing uses Vitest and Fastify `inject()` instead of Jest and Supertest: NestJS 12 ships only as ESM, and Jest's ESM support is still experimental (ADR-0002). | §4.1, §15.1 |
 | v0.2.1 | Layout updated to match M0: shared TypeScript/ESLint config lives in root files instead of config packages (ADR-0001), and the Compose file is `compose.yaml` at the repo root rather than under `infra/compose/`. `infra/` keeps service config files. | §4.3 |
 | v0.2 | **Scheduler no longer holds row locks across Redis calls.** Introduced the publication lease protocol (claim → commit → publish → confirm), used by every publisher, with crash analysis. | §6.2, §9.2, §10.2, §11.5 |
@@ -1256,7 +1257,7 @@ Forbidden ranges (via `ipaddr.js` range classification plus explicit lists):
 
 ```json
 {
-  "type": "https://docs.outbox.dev/errors/validation_failed",
+  "type": "https://github.com/EshaAam/Outbox/blob/main/docs/errors.md#validation_failed",
   "title": "Request validation failed",
   "status": 400,
   "code": "validation_failed",

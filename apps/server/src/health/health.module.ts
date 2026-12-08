@@ -1,16 +1,14 @@
-import {
-  Controller,
-  Get,
-  Inject,
-  Logger,
-  Module,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { Controller, Get, Inject, Logger, Module, Res } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import type pg from 'pg';
 
 import { PG_POOL } from '../database/database.module.js';
 
 const READINESS_TIMEOUT_MS = 2000;
+
+type ReadinessBody =
+  | { status: 'ready'; checks: { postgres: 'up' } }
+  | { status: 'unavailable'; checks: { postgres: 'down' } };
 
 /**
  * Mounted in every role, so worker- and dispatcher-only containers can be
@@ -32,17 +30,17 @@ export class HealthController {
    * Readiness: Postgres answers. Redis isn't checked yet; nothing uses it
    * until BullMQ arrives (M2), and even then it is reported, not required.
    */
+  // Health bodies are a contract with orchestrators, not API errors, so the 503
+  // is set here directly rather than thrown (which would become problem+json).
   @Get('readyz')
-  async readyz(): Promise<{ status: 'ready'; checks: { postgres: 'up' } }> {
+  async readyz(@Res({ passthrough: true }) reply: FastifyReply): Promise<ReadinessBody> {
     try {
       await withTimeout(this.pool.query('SELECT 1'), READINESS_TIMEOUT_MS);
       return { status: 'ready', checks: { postgres: 'up' } };
     } catch (error) {
       this.logger.warn({ err_code: errorCode(error) }, 'readiness check failed: Postgres');
-      throw new ServiceUnavailableException({
-        status: 'unavailable',
-        checks: { postgres: 'down' },
-      });
+      void reply.status(503);
+      return { status: 'unavailable', checks: { postgres: 'down' } };
     }
   }
 }

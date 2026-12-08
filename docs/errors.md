@@ -1,0 +1,49 @@
+# Outbox API errors
+
+Every error response is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with `Content-Type: application/problem+json`:
+
+```json
+{
+  "type": "https://github.com/EshaAam/Outbox/blob/main/docs/errors.md#validation_failed",
+  "title": "Request validation failed",
+  "status": 400,
+  "code": "validation_failed",
+  "detail": "type is invalid",
+  "request_id": "req_6f1c2b0e-…",
+  "errors": [{ "path": "type", "message": "Invalid format" }]
+}
+```
+
+- **`code`** is the stable, machine-readable identifier. Branch on it, not on `title` or `detail`, which may be reworded.
+- **`request_id`** matches the `x-request-id` response header. Quote it when reporting a problem. If you send a short `x-request-id` (letters, digits and `. _ : -`, at most 128 characters), Outbox reuses it; otherwise it generates one.
+- **`detail`** and **`errors`** appear only when they add information. `errors[].path` points at the offending request field.
+
+The code catalogue lives in [`apps/server/src/http/errors.ts`](../apps/server/src/http/errors.ts); this page documents it. Codes are added as features arrive.
+
+## bad_request
+
+**400.** The request was rejected for a reason without a more specific code.
+
+## malformed_json
+
+**400.** The body isn't valid JSON, or it's empty while `Content-Type: application/json` was sent.
+
+## validation_failed
+
+**400.** The JSON is well-formed but breaks the endpoint's rules. `errors` lists each problem with its field path.
+
+## not_found
+
+**404.** No such route or resource. This is also the answer for a resource that belongs to another organization, and for a malformed ID, so responses never reveal which IDs exist.
+
+## payload_too_large
+
+**413.** The request body exceeds 256 KiB. The limit is enforced while the body is read, before it's parsed.
+
+## unsupported_media_type
+
+**415.** The `Content-Type` isn't accepted by this endpoint. JSON endpoints expect `application/json`.
+
+## internal_error
+
+**500.** An unexpected server-side failure. The response deliberately contains no details; they're logged under the `request_id`. Retrying with the same `Idempotency-Key` is safe where the endpoint supports one.
