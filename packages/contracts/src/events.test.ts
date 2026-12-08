@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ingestEventRequestSchema } from './events.js';
+import { ingestEventRequestSchema, listEventsQuerySchema } from './events.js';
 
 const VALID = { type: 'order.created', data: { order_id: '8812' } };
 
@@ -56,5 +56,28 @@ describe('ingestEventRequestSchema', () => {
 
   it('rejects unknown fields, catching typos like "payload"', () => {
     expect(issuePaths({ ...VALID, payload: {} })).toEqual(['']);
+  });
+});
+
+describe('listEventsQuerySchema', () => {
+  it('defaults limit to 50 and coerces query strings', () => {
+    expect(listEventsQuerySchema.parse({})).toEqual({ limit: 50 });
+    expect(listEventsQuerySchema.parse({ limit: '10' }).limit).toBe(10);
+  });
+
+  it.each([['0'], ['101'], ['2.5'], ['abc']])('rejects limit %s', (limit) => {
+    expect(listEventsQuerySchema.safeParse({ limit }).success).toBe(false);
+  });
+
+  it('accepts filters and rejects unknown parameters', () => {
+    expect(
+      listEventsQuerySchema.safeParse({
+        type: 'order.created',
+        created_after: '2026-12-01T00:00:00Z',
+        created_before: '2026-12-08T00:00:00Z',
+      }).success,
+    ).toBe(true);
+    expect(listEventsQuerySchema.safeParse({ page: '2' }).success).toBe(false);
+    expect(listEventsQuerySchema.safeParse({ type: 'Bad Type' }).success).toBe(false);
   });
 });

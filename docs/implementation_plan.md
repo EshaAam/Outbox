@@ -201,7 +201,7 @@ flowchart LR
   - The same key used by two organizations creates two independent events.
   - Canonicalization: key order and whitespace don't change the hash.
 
-#### M1.6: `GET /v1/events` and `GET /v1/events/{id}` · `Ready`
+#### M1.6: `GET /v1/events` and `GET /v1/events/{id}` · `Done` (2026-12-08)
 - **Scope:**
   - Keyset pagination on `(created_at DESC, id DESC)` with an opaque cursor.
     - **The cursor carries Postgres's full-microsecond timestamp.** A JavaScript `Date` has only millisecond precision, so a millisecond cursor would skip or repeat rows created within the same millisecond.
@@ -257,6 +257,34 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.6 Done** (reviewed by the developer). `GET /v1/events` and `GET /v1/events/{id}` (`events:read`).
+  - **List:** newest first; summaries **without `data`** (a page of 100 could otherwise be about 25 MB); `limit` 1–100, default 50; `type`; a half-open `created_after` (inclusive) / `created_before` (exclusive) window. Unknown query parameters return 400. One extra row is fetched, so there's no count query, and `next_cursor` is null on the last page even when that page is exactly full.
+  - **Cursor:** base64url of the last row's **exact Postgres microseconds** plus its ID. The SQL compares `(created_at, id) < (epoch + µs, id)` using the `(organization_id, created_at DESC, id DESC)` index. It isn't signed, because queries are always organization-scoped, so editing a cursor can only move within your own data. A malformed cursor returns 400 `invalid_cursor` (new code, documented).
+  - **Detail** includes `data`. A malformed ID, another prefix, a raw UUID, another organization's event and a missing event all return the same 404.
+  - The SQL (`listEvents`, `getEvent`) is in `packages/db`.
+
+  Evidence:
+  - **SQL (4 tests, real Postgres):**
+    - 10 events with an **identical** `created_at`, paged 3 at a time, each returned exactly once, tie broken by `id` descending;
+    - 4 events **1 µs apart within one millisecond**, paged 1 at a time, returned in exact order, and the cursor value checked to the microsecond;
+    - the type plus half-open window filter;
+    - another organization sees nothing.
+  - **HTTP (17 tests, real Postgres):**
+    - summaries without `data`; the detail round-trips a POSTed ID;
+    - 7 same-timestamp events at limit 3 give pages 3/3/1 with cursors present, present, null; exactly 7 at limit 7 gives `next_cursor` null;
+    - filters;
+    - 2 invalid cursors return 400 `invalid_cursor`;
+    - 4 invalid queries return 400 with the right paths;
+    - **tenant isolation:** organization A never lists B's events, and **A's 404 for B's event is byte-identical (apart from `request_id`) to a missing event's 404**;
+    - 3 malformed or foreign IDs return 404;
+    - a write-only key returns 403.
+  - Cursor unit tests (8).
+  - **Mutation checks (all failed the intended tests, then reverted):**
+    - a millisecond-truncated cursor failed both precision tests;
+    - dropping the `id` tiebreak failed the shared-timestamp test;
+    - removing the organization filter from `getEvent` failed the cross-tenant 404 test.
+  - **End to end, containerized stack:** a CLI key; 3 POSTs; `limit=2` paged 2 + 2 with a final `next_cursor: null` (the demo organization has 4 events); the detail has `data`; a garbage cursor returns 400.
 
 - **2026-12-08: M1.5 Done.** Ingestion idempotency (design §9.1, §11.3).
   - **The header:** `Idempotency-Key` is 1–255 visible ASCII characters. Anything else, or a header sent twice, returns 400 with the path `headers.idempotency-key`.

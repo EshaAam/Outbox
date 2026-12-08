@@ -32,6 +32,10 @@ The code catalogue lives in [`apps/server/src/http/errors.ts`](../apps/server/sr
 
 **400.** The JSON is well-formed but breaks the endpoint's rules. `errors` lists each problem with its field path.
 
+## invalid_cursor
+
+**400.** The `cursor` query parameter isn't one this API returned, for example because it was truncated or edited. Cursors are opaque: pass back the `next_cursor` from the previous page unchanged, or start again without one.
+
 ## invalid_credentials
 
 **401.** The request has no valid API key: the `Authorization` header is missing, malformed, or names a key that is unknown, revoked or expired. The response carries `WWW-Authenticate: Bearer`. Every invalid key gets the same answer on purpose, so responses don't reveal which keys exist. Send `Authorization: Bearer obx_sk_…`.

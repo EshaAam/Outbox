@@ -29,3 +29,12 @@ export {
   type IngestEventInput,
   type IngestEventResult,
 } from './sql/ingest-event.js';
+
+export {
+  type EventPosition,
+  type EventRow,
+  type EventWithPayload,
+  getEvent,
+  listEvents,
+  type ListEventsInput,
+} from './sql/read-events.js';

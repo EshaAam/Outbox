@@ -1,8 +1,24 @@
-import { Body, Controller, Headers, HttpCode, Inject, Module, Post, Res } from '@nestjs/common';
 import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Inject,
+  Module,
+  Param,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
+import {
+  type EventDetail,
   type IngestEventRequest,
   ingestEventRequestSchema,
   type IngestEventResponse,
+  type ListEventsQuery,
+  listEventsQuerySchema,
+  type ListEventsResponse,
 } from '@outbox/contracts';
 import type { FastifyReply } from 'fastify';
 
@@ -35,6 +51,22 @@ export class EventsController {
     void reply.header('location', `/v1/events/${accepted.id}`);
     if (replayed) void reply.status(200).header('idempotent-replayed', 'true');
     return accepted;
+  }
+
+  /** Lists the organization's events, newest first, with keyset pagination (design §13.1). */
+  @Get()
+  @RequireScopes('events:read')
+  async list(
+    @Auth() auth: AuthContext,
+    @Query(new ZodValidationPipe(listEventsQuerySchema)) query: ListEventsQuery,
+  ): Promise<ListEventsResponse> {
+    return this.events.list(auth, query);
+  }
+
+  @Get(':id')
+  @RequireScopes('events:read')
+  async get(@Auth() auth: AuthContext, @Param('id') id: string): Promise<EventDetail> {
+    return this.events.get(auth, id);
   }
 }
 
