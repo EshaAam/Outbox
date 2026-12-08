@@ -85,7 +85,7 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install dependencies. pnpm uses Node 26.14.0 from `devEngines` automatically, whatever the global Node version. |
-| `pnpm lint` | ESLint (type-aware) over the whole repo, zero warnings allowed |
+| `pnpm lint` | Builds `packages/*` first (type-aware lint needs their built types, just as `typecheck` does; the Turborepo cache makes it cheap), then ESLint over the whole repo with zero warnings allowed |
 | `pnpm typecheck` | `tsc --noEmit` in every package (Turborepo) |
 | `pnpm format` / `pnpm format:check` | Prettier write / check (Markdown is excluded) |
 | `pnpm build` / `pnpm test` | Per-package build / tests (Turborepo). Tests use **Vitest** (ADR-0002). |
