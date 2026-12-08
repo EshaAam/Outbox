@@ -41,3 +41,31 @@ export async function migrate(databaseUrl: string): Promise<string> {
 export async function startPostgres(image: string): Promise<StartedPostgreSqlContainer> {
   return new PostgreSqlContainer(image).start();
 }
+
+export interface MigratedPostgres {
+  readonly url: string;
+  readonly stop: () => Promise<void>;
+}
+
+/**
+ * One call for other packages' integration tests: a fresh container with every
+ * migration applied, exactly as `pnpm db:migrate` would leave a real database.
+ */
+export async function startMigratedPostgres(
+  image: string = POSTGRES_IMAGES.pg17,
+): Promise<MigratedPostgres> {
+  const container = await startPostgres(image);
+  try {
+    const url = container.getConnectionUri();
+    await migrate(url);
+    return {
+      url,
+      stop: async () => {
+        await container.stop();
+      },
+    };
+  } catch (error) {
+    await container.stop();
+    throw error;
+  }
+}

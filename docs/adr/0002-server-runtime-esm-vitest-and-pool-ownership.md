@@ -24,7 +24,8 @@ Known hazard: under ESM, two modules that import each other can fail at startup 
 The design named Jest. Jest's ESM support is still officially experimental (Jest 30.5 docs, checked 2026-12-08), and the server is now ESM-only. The plan's P3 fallback was Vitest, and this is the evidence that triggers it. Pinned: `vitest` 5.1.2.
 
 - In-process HTTP tests use Fastify's built-in `app.inject()` instead of Supertest. It goes through the real routing and serialization without opening a socket, and needs no extra dependency.
-- Vitest compiles TypeScript with its own transformer, not `tsc`. The M0.3 app tests boot the real NestJS app, which proves the decorators work there. Every injection uses an explicit token (`@Inject(PG_POOL)`), so these tests don't depend on `emitDecoratorMetadata`. **Open for M0.5/M1:** check whether injecting by class type works under Vitest. If it doesn't, add `unplugin-swc` to the Vitest config.
+- Vitest compiles TypeScript with its own transformer, not `tsc`. The M0.3 app tests boot the real NestJS app, which proves the decorators work there. Every injection uses an explicit token (`@Inject(PG_POOL)`), so these tests don't depend on `emitDecoratorMetadata`.
+- **Resolved in M0.5:** injecting by class type works under Vitest, so `unplugin-swc` isn't needed. However, Vitest (Vite 8) emits the `design:paramtypes` metadata **even when `emitDecoratorMetadata` is off**. This was checked by reading the metadata directly, with the flag off and the cache cleared. The production `tsc` build obeys the flag, so turning it off would break DI in production while every test stayed green. `src/di.test.ts` therefore also asserts that the server's `tsconfig.json` keeps both decorator flags on. Removing the flag was confirmed to fail that check.
 
 ### 3. One Postgres pool per process, owned by `DatabaseModule`
 

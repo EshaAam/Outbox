@@ -69,19 +69,19 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - A Prisma client runs on the pool it's given and never closes it, so a process has one pool. ✅ The server will use it from M1.2.
 - **Design refs:** §7.1, §7.3 (Organization), §9.4.
 
-#### M0.5: Test harness · `Ready`
+#### M0.5: Test harness · `Done` (2026-12-08)
 - **Scope (reduced; Vitest and the Postgres Testcontainers setup arrived in M0.3 and M0.4):**
   - Let `apps/server` tests use a real, migrated Postgres container, reusing the `packages/db` helper instead of copying it.
   - An HTTP test that `/readyz` returns 200 against that database (`app.inject()`).
   - Check whether injecting by class type works under Vitest's transformer; add `unplugin-swc` if not (ADR-0002).
   - A Redis helper is **not** included; it arrives with BullMQ in M2.
 - **Acceptance criteria:**
-  - `pnpm test` runs the server's real-database tests green with Docker running.
-  - Integration tests use a throwaway container, never the dev database.
-  - A deliberately broken assertion fails the run (proves the harness isn't vacuous); revert it afterwards.
+  - `pnpm test` runs the server's real-database tests green with Docker running. ✅
+  - Integration tests use a throwaway container, never the dev database. ✅
+  - A deliberately broken assertion fails the run (proves the harness isn't vacuous); revert it afterwards. ✅
 - **Design refs:** §15.1.
 
-#### M0.6: CI · `Backlog` (needs M0.5; needs a GitHub remote)
+#### M0.6: CI · `Ready` (the GitHub remote exists)
 - **Scope:** `.github/workflows/ci.yml`: install (pnpm cache) → lint → typecheck → test (Testcontainers on `ubuntu-latest`) → `prisma migrate diff` drift check.
 - **Acceptance criteria:**
   - The workflow runs green on a push to `main`.
@@ -122,6 +122,25 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M0.5 Done.** The server tests now run against a real, migrated Postgres container, using the `@outbox/db/testing` helper (`startMigratedPostgres`), not a copy. `/readyz` is tested for a 200 response against that database. Class-type DI under Vitest is answered (ADR-0002, updated).
+
+  Found while building:
+  - Vitest emits decorator metadata even with `emitDecoratorMetadata` off, so tests alone can't notice the production build losing DI. `di.test.ts` now also checks the server's `tsconfig.json` keeps both decorator flags on.
+  - With Docker not running, the integration test's teardown threw a second, misleading error. It's now guarded, so only the real cause is reported.
+
+  Evidence:
+  - `pnpm test`: the server's 71 tests (6 files) and the database package's 19 (3 files) pass, run twice to check stability.
+  - Class-type injection works under Vitest. Reading `design:paramtypes` directly showed `[Dependency]` with the flag both on and off (cache cleared).
+  - `/readyz` returns 200 and `{ status: 'ready', checks: { postgres: 'up' } }` against the container, and Postgres's `pg_stat_activity` shows connections named `outbox-api`, proving the server's own pool answered.
+  - Mutation checks, both reverted:
+    - Renaming the pool's `application_name` failed the own-pool test.
+    - Turning `emitDecoratorMetadata` off failed the config check.
+  - Timing: the first in-process boot takes about 240 ms; later boots take 12–20 ms. One 5-second timeout happened only while Docker was down and Testcontainers was probing for a runtime; it didn't recur.
+  - The server image still builds and contains only production dependencies (no `@outbox/db`). `/readyz` returns 200, and stopping it exits 0.
+  - `pnpm install --frozen-lockfile`, `lint`, `format:check`, `typecheck` and `build` all pass. No test containers are left after a run.
+
+  Follow-up: Docker must be running for `pnpm test`. CI provides it on `ubuntu-latest` (M0.6).
 
 - **2026-12-08: M0.4 Done.** `packages/db` added, with Prisma 7.10.1, the first migration, a seed, `createPrismaClient(pool)` and Testcontainers tests on PG17 and PG18. Decisions are in [ADR-0003](adr/0003-database-package-prisma-uuidv7-and-install-scripts.md). Two approved deviations from the plan: `organizations` starts with only the columns used now, and Testcontainers arrived here instead of in M0.5.
 

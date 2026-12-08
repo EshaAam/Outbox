@@ -101,5 +101,6 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 - Local services listen on `127.0.0.1` only: Postgres on 5432 (`outbox`/`outbox`, database `outbox`) and Redis on 6379. Override them in `.env` (see `.env.example`).
 - The server is ESM (NestJS 12 ships only as ESM), so relative imports end in `.js`. Inject dependencies through explicit tokens (`@Inject(PG_POOL)`). Postgres access goes through the single `PG_POOL`; never create another pool (ADR-0002).
 - Prisma is pinned to stable **7.10.1**; ignore the CLI's banner suggesting the 8.0 release candidate. Get a client only through `createPrismaClient(pool)` from `@outbox/db`. The generated client lives in `packages/db/src/generated/` (gitignored; recreated on install and build). See ADR-0003.
-- Database tests use Testcontainers (PG17 and PG18), never the dev database, so Docker must be running for `pnpm test`.
+- Database tests use Testcontainers (PG17 and PG18), never the dev database, so Docker must be running for `pnpm test`. Other packages get a migrated container from `startMigratedPostgres()` in `@outbox/db/testing`; don't copy the helper.
+- Vitest emits decorator metadata even when `emitDecoratorMetadata` is off, but the production `tsc` build doesn't. Never remove the decorator flags from `apps/server/tsconfig.json`; `di.test.ts` guards this (ADR-0002).
 - A dependency that wants to run an install script fails `pnpm install` until it is allowed or denied in `pnpm-workspace.yaml` under `allowBuilds`. Ask before allowing one.
