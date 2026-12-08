@@ -2,6 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
+    // Compile against other workspace packages' built declarations, not their
+    // source, so their files never become part of this build (tsconfig.base.json).
+    "customConditions": [],
     "rootDir": "src",
     "outDir": "dist",
     "sourceMap": true

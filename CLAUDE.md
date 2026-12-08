@@ -85,7 +85,7 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install dependencies. pnpm uses Node 26.14.0 from `devEngines` automatically, whatever the global Node version. |
-| `pnpm lint` | Builds `packages/*` first (type-aware lint needs their built types, just as `typecheck` does; the Turborepo cache makes it cheap), then ESLint over the whole repo with zero warnings allowed |
+| `pnpm lint` | ESLint (type-aware) over the whole repo, zero warnings allowed. Reads other packages' types from source (ADR-0004), so no build is needed first. |
 | `pnpm typecheck` | `tsc --noEmit` in every package (Turborepo) |
 | `pnpm format` / `pnpm format:check` | Prettier write / check (Markdown is excluded) |
 | `pnpm build` / `pnpm test` | Per-package build / tests (Turborepo). Tests use **Vitest** (ADR-0002). |
@@ -102,6 +102,7 @@ Toolchain versions and the reasons for them: [docs/adr/0001-toolchain-and-versio
 - Use pnpm, never npm, inside the repo. npm refuses to run there unless the global Node is 26.14.0. Run `npm view` from outside the repo.
 - Local services listen on `127.0.0.1` only: Postgres on 5432 (`outbox`/`outbox`, database `outbox`) and Redis on 6379. Override them in `.env` (see `.env.example`).
 - **API errors:** throw `ApiError(code, detail?, fieldErrors?)` from `apps/server/src/http/errors.ts`; never build error responses by hand. A new code goes in `ERROR_CATALOGUE` **and** gets a section in `docs/errors.md` (the problem `type` URI points there). API controllers use `@Controller('v1/<resource>')`; `/healthz` and `/readyz` stay outside `/v1` and keep their own bodies.
+- **Workspace packages use live types (ADR-0004):** each exports `{ "@outbox/source": "./src/….ts", "default": "./dist/….js" }`; `tsconfig.base.json` enables that condition, and production `tsconfig.build.json` files set `customConditions: []`. A new package or app must follow this. If the editor shows "type that cannot be resolved" for a workspace import while `pnpm lint` is clean, restart its ESLint server.
 - **Hand-written transactions use `withTransaction(pool, work)` from `packages/db/src/sql/transaction.ts`**, never a bare `pool.connect()`. It handles the `'error'` a checked-out client emits when its connection dies, which would otherwise crash the process, and destroys broken connections. Request bodies are validated with `new ZodValidationPipe(schema)` using schemas from `@outbox/contracts`; public IDs use `encodeTypeId`/`uuidFromTypeId` from there too.
 - **Auth is deny-by-default:** a global guard requires every route to declare `@RequireScopes(...)` (API key with those scopes) or `@Public()` (health only). Read the caller with `@Auth()`, whose `organizationId` comes from the key, never from the request. Time-dependent in-process logic takes the `CLOCK` token; expiry decisions use Postgres `now()`.
 - The server is ESM (NestJS 12 ships only as ESM), so relative imports end in `.js`. Inject dependencies through explicit tokens (`@Inject(PG_POOL)`). Postgres access goes through the single `PG_POOL`; never create another pool (ADR-0002).

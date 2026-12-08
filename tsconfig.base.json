@@ -6,6 +6,12 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "types": ["node"],
+    // "Live types": workspace packages export their TypeScript source under this
+    // condition, so the editor, typecheck and type-aware lint read source and
+    // never depend on a stale or missing dist/. Node and Vitest don't know the
+    // condition and load dist/ at runtime. Production builds turn it off
+    // (customConditions: []) so tsc compiles against dist/ declarations only.
+    "customConditions": ["@outbox/source"],
 
     "strict": true,
     "noUncheckedIndexedAccess": true,

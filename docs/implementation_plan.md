@@ -258,6 +258,18 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
 
+- **2026-12-08: Tooling fix, live types for workspace packages** ([ADR-0004](adr/0004-live-types-for-workspace-packages.md)).
+  - **The trigger:** after M1.6, the developer's editor showed 4 ESLint errors in `cursor.ts` ("`.createdAtMicros` on a type that cannot be resolved"), while `pnpm lint` was clean.
+  - **The cause:** types from `@outbox/db` were read from `dist/`, which the mutation checks had rebuilt under the running ESLint server. The same root cause produced M0.6's CI lint failure.
+  - **The fix:** packages export source under an `@outbox/source` condition that `tsconfig.base.json` enables. Runtime still loads `dist/`. The server's production build sets `customConditions: []`. `pnpm lint` dropped its pre-build.
+
+  Evidence:
+  - With **every `dist/` deleted**, `pnpm --filter @outbox/server typecheck` and `eslint .` both exit 0.
+  - `pnpm build`: 3/3 tasks, and no other package's files in `apps/server/dist`.
+  - `pnpm test`: contracts 69, database 50, server 245, all passing.
+  - The Docker image builds; `/readyz` returns 200 and `GET /v1/events` without a key returns 401.
+  - The editor needs a one-time "ESLint: Restart ESLint Server" to drop its cached view.
+
 - **2026-12-08: M1.6 Done** (reviewed by the developer). `GET /v1/events` and `GET /v1/events/{id}` (`events:read`).
   - **List:** newest first; summaries **without `data`** (a page of 100 could otherwise be about 25 MB); `limit` 1–100, default 50; `type`; a half-open `created_after` (inclusive) / `created_before` (exclusive) window. Unknown query parameters return 400. One extra row is fetched, so there's no count query, and `next_cursor` is null on the last page even when that page is exactly full.
   - **Cursor:** base64url of the last row's **exact Postgres microseconds** plus its ID. The SQL compares `(created_at, id) < (epoch + µs, id)` using the `(organization_id, created_at DESC, id DESC)` index. It isn't signed, because queries are always organization-scoped, so editing a cursor can only move within your own data. A malformed cursor returns 400 `invalid_cursor` (new code, documented).

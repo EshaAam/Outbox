@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./dist/index.js"
+    ".": {
+      "@outbox/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
   },
   "files": [
     "dist"
