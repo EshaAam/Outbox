@@ -46,7 +46,7 @@ The code catalogue lives in [`apps/server/src/http/errors.ts`](../apps/server/sr
 
 ## payload_too_large
 
-**413.** The request body exceeds 256 KiB. The limit is enforced while the body is read, before it's parsed.
+**413.** The request body exceeds 256 KiB (enforced while the body is read, before it's parsed), or an event's `data` exceeds 256 KiB when serialized as JSON. The second can happen with a smaller body, because serialization can grow values (e.g. `1e20` becomes `100000000000000000000`).
 
 ## unsupported_media_type
 

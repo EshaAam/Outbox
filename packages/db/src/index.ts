@@ -20,3 +20,10 @@ export function createPrismaClient(pool: pg.Pool): PrismaClient {
     adapter: new PrismaPg(pool, { disposeExternalPool: false }),
   });
 }
+
+export {
+  ingestEvent,
+  type IngestEventHooks,
+  type IngestEventInput,
+  type IngestEventResult,
+} from './sql/ingest-event.js';

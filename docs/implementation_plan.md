@@ -174,7 +174,7 @@ flowchart LR
   - an event whose `api_key_id` belongs to another organization (composite FK);
   - an outbox row pointing at another organization's event.
 
-#### M1.4: `POST /v1/events` · `Ready`
+#### M1.4: `POST /v1/events` · `Done` (2026-12-08)
 - **Scope:**
   - Create `packages/contracts` with Zod schemas for the ingest request and response, the event-type rule, and the problem shape.
   - Server-side Zod pipe (D3).
@@ -187,7 +187,7 @@ flowchart LR
   - **Atomicity:** with a fault injected after the event insert, neither row exists afterwards.
   - Validation errors return 400 problem+json with `errors[].path`. An oversized body returns 413, and an over-deep payload returns 400.
 
-#### M1.5: Ingestion idempotency · `Backlog` (needs M1.4)
+#### M1.5: Ingestion idempotency · `Ready`
 - **Scope:**
   - An `Idempotency-Key` header of 1–255 printable ASCII characters.
   - `request_hash` = SHA-256 of a canonical JSON form of `{type, data, occurred_at}` (sorted keys; a pure function).
@@ -201,7 +201,7 @@ flowchart LR
   - The same key used by two organizations creates two independent events.
   - Canonicalization: key order and whitespace don't change the hash.
 
-#### M1.6: `GET /v1/events` and `GET /v1/events/{id}` · `Backlog` (needs M1.4)
+#### M1.6: `GET /v1/events` and `GET /v1/events/{id}` · `Ready`
 - **Scope:**
   - Keyset pagination on `(created_at DESC, id DESC)` with an opaque cursor.
     - **The cursor carries Postgres's full-microsecond timestamp.** A JavaScript `Date` has only millisecond precision, so a millisecond cursor would skip or repeat rows created within the same millisecond.
@@ -213,7 +213,7 @@ flowchart LR
   - A malformed or tampered cursor returns 400 `invalid_cursor`.
   - Organization B gets 404 for organization A's event ID and never sees A's events in a list. Malformed IDs also return 404.
 
-#### M1.7: Ingestion rate limiting · `Backlog` (needs M1.4)
+#### M1.7: Ingestion rate limiting · `Ready`
 - **Scope:**
   - Pin `rate-limiter-flexible` and `ioredis`.
   - Per-key and per-organization limits on `POST /v1/events`, set by config (D6).
@@ -257,6 +257,48 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.4 Done.** `POST /v1/events` (api role only).
+  - **New `packages/contracts`:**
+    - the ingest request schema: strict, so unknown fields return 400; the event-type regex; `data` must be a JSON object; `occurred_at` must be ISO with an offset;
+    - the response type;
+    - the in-house TypeID (M1-D2), tested against the spec's official vectors, which are vendored with attribution (Apache-2.0).
+  - **Server:** a Zod validation pipe that reports one error per field, at that field's path (M1-D3). Payload rules: re-serialized `data` at most 256 KiB (413), nesting at most 32 levels, depth computed without recursion.
+  - **`packages/db`:** `ingestEvent()` (hand-written SQL, design §9.1) runs on the new `withTransaction()` helper.
+  - **The response:** 202, a `Location` header and the §13.3 body. Organization and API key come from the credential.
+
+  Found while building:
+  - **A real crash bug, in code that predates M1.4.** A *checked-out* `pg` client whose connection dies emits `'error'`. The M0.3 listener covers only idle clients, so a Postgres restart during an ingest transaction would have **crashed the server**.
+    - Found by a new test that kills the transaction's backend from another session.
+    - Fixed in `withTransaction()`, which every hand-written transaction will use: it acknowledges the event (the rejected query already reports the failure) and destroys the connection if `ROLLBACK` fails.
+    - The kill test is the regression test. Without the listener, Vitest exits 1 with an unhandled error; with it, 0.
+  - One test was wrong, not the code. A 440 KB re-serialized payload correctly threw before my assertion ran. It was rewritten to state the real behaviour: a small raw body whose serialization exceeds the limit returns 413.
+  - Zod's "expected record" message for a non-object `data` became "must be a JSON object".
+
+  Evidence:
+  - `packages/contracts` (2 files, 63 tests): every valid TypeID vector encoded and decoded, every invalid one rejected, 1,000 random round trips, prefix mismatch returns undefined; schema cases for type, data, occurred_at and unknown fields.
+  - **`packages/db` ingest (6 tests, real Postgres):**
+    - the event and outbox rows have **equal `xmin`**, so one transaction wrote both;
+    - the payload is stored as given;
+    - **an injected fault between the inserts leaves 0/0 rows**;
+    - **a killed backend leaves 0/0 rows** and the pool recovers;
+    - a repeated key returns `created:false` without writing;
+    - **20 concurrent requests with the same key create exactly 1 event and 1 outbox row.**
+  - **Server endpoint (13 tests, real Postgres):**
+    - 202 with the body, `Location`, an `evt_` ID, and the row's organization, key, payload, `payload_bytes`, `occurred_at` and same-transaction flag all checked;
+    - 400 with exact error paths for 5 invalid bodies;
+    - nesting of 33 levels returns 400, more than 256 KiB returns 413, a read-only key returns 403, no key returns 401;
+    - rejected requests write nothing;
+    - the route isn't mounted in a worker-only process (404).
+  - Payload and pipe unit tests (16), including 100,000-level nesting without a stack overflow and size exactly at the limit versus 1 byte over.
+  - **Mutation checks, both reverted byte-for-byte:**
+    - removing `BEGIN`/`COMMIT` failed the same-xmin, fault and kill tests;
+    - skipping the outbox insert failed the endpoint test.
+  - **End to end, containerized stack:**
+    - a key created with `pnpm api-key:create`, then `curl POST /v1/events` returned 202 with `evt_01m9afzv…`, `Location` and the echoed `x-request-id: e2e-m14-1`;
+    - the database row has the right payload, the same transaction for both rows, and the CLI's key;
+    - an invalid body returned field errors;
+    - the request's log line has `authorization: [REDACTED]` and contains no payload.
 
 - **2026-12-08: M1.3 Done.** `events` and `outbox_messages` tables. Migrations `…_events_and_outbox` and `…_fix_events_request_hash_check`.
   - **`events`:**

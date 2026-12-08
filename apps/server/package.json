@@ -15,6 +15,7 @@
     "api-key:create": "node --env-file-if-exists=../../.env dist/cli/create-api-key.js"
   },
   "dependencies": {
+    "@outbox/contracts": "workspace:*",
     "@outbox/db": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",

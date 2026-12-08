@@ -14,13 +14,16 @@ FROM base AS build
 # its postinstall generates the Prisma client from them.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
+COPY packages/contracts/package.json packages/contracts/
 COPY packages/db/package.json packages/db/prisma.config.ts packages/db/
 COPY packages/db/prisma/ packages/db/prisma/
 RUN pnpm install --frozen-lockfile --filter @outbox/server...
 COPY tsconfig.base.json ./
+COPY packages/contracts/ packages/contracts/
 COPY packages/db/ packages/db/
 COPY apps/server/ apps/server/
-# Builds @outbox/db (Prisma client + tsc) before the server, in dependency order.
+# Builds the workspace packages (contracts; db with its Prisma client) before the
+# server, in dependency order.
 RUN pnpm --filter @outbox/server... run build
 # Production dependencies and compiled output only. --ignore-scripts: the Prisma
 # client is already generated and compiled into @outbox/db's dist, and the

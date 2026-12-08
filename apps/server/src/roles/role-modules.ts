@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 
 import type { Role } from '../config/config.js';
+import { EventsModule } from '../events/events.module.js';
 
 /**
  * Logs when a role starts and stops. The real work arrives later: /v1 routes in
@@ -43,7 +44,7 @@ export class WorkerRole extends RoleLifecycle {
   protected readonly role = 'worker';
 }
 
-@Module({ providers: [ApiRole] })
+@Module({ imports: [EventsModule], providers: [ApiRole] })
 export class ApiModule {}
 
 @Module({ providers: [DispatcherRole] })
