@@ -187,7 +187,7 @@ flowchart LR
   - **Atomicity:** with a fault injected after the event insert, neither row exists afterwards.
   - Validation errors return 400 problem+json with `errors[].path`. An oversized body returns 413, and an over-deep payload returns 400.
 
-#### M1.5: Ingestion idempotency · `Ready`
+#### M1.5: Ingestion idempotency · `Done` (2026-12-08)
 - **Scope:**
   - An `Idempotency-Key` header of 1–255 printable ASCII characters.
   - `request_hash` = SHA-256 of a canonical JSON form of `{type, data, occurred_at}` (sorted keys; a pure function).
@@ -257,6 +257,30 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.5 Done.** Ingestion idempotency (design §9.1, §11.3).
+  - **The header:** `Idempotency-Key` is 1–255 visible ASCII characters. Anything else, or a header sent twice, returns 400 with the path `headers.idempotency-key`.
+  - **`request_hash`:** SHA-256 of canonical JSON (keys sorted at every level, no whitespace, array order kept) of `{type, data, occurred_at}`. `occurred_at` is normalized first, so `…30Z`, `…30.000Z` and `…+05:30` for the same instant hash equal.
+  - **On a conflict,** `findEventByIdempotencyKey()` (organization-scoped SQL) loads the original:
+    - same hash: **200** with the original body, `Location` and `Idempotent-Replayed: true`;
+    - different hash: **422 `idempotency_key_reused`** (new error code, documented).
+  - Keys are scoped per organization; any of the organization's API keys can replay.
+
+  Evidence:
+  - **Unit tests (21):** canonical JSON (key order, whitespace, array order kept, JSON escaping, code-unit key order); the hash changes with type, value, an extra field, or `occurred_at` present versus absent; equal for equivalent `occurred_at` spellings; header accepted/rejected cases.
+  - **SQL:** the lookup finds the key's event only within its own organization.
+  - **HTTP against real Postgres (9 tests):**
+    - a retry returns 200 with an identical body and `Location`, and `Idempotent-Replayed` only on the replay;
+    - reordered keys with different whitespace replay;
+    - a different body returns 422 and writes nothing;
+    - the same key in two organizations creates 2 independent events;
+    - the same organization with a different API key replays;
+    - **50 parallel identical requests: exactly one 202 and 49 replayed 200s, a single event ID, and 1 event + 1 outbox row in the database**, with a 32-byte stored hash;
+    - without a key, identical requests create separate events;
+    - a malformed key returns 400.
+  - **Mutation checks, reverted:**
+    - skipping the hash comparison failed the 422 test;
+    - hashing raw JSON instead of canonical failed the reorder test.
 
 - **2026-12-08: M1.4 Done.** `POST /v1/events` (api role only).
   - **New `packages/contracts`:**

@@ -4,7 +4,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createOrgWithKey, type OrgWithKey } from '../testing/fixtures.js';
-import { ingestEvent, type IngestEventInput } from './ingest-event.js';
+import { findEventByIdempotencyKey, ingestEvent, type IngestEventInput } from './ingest-event.js';
 
 describe('ingestEvent (PostgreSQL 17)', () => {
   let pool: pg.Pool;
@@ -136,5 +136,44 @@ describe('ingestEvent (PostgreSQL 17)', () => {
 
     expect(results.filter((result) => result.created)).toHaveLength(1);
     expect(await rowCounts(org.organizationId)).toEqual({ events: 1, outbox: 1 });
+  });
+});
+
+describe('findEventByIdempotencyKey (PostgreSQL 17)', () => {
+  let pool: pg.Pool;
+
+  beforeAll(() => {
+    pool = new pg.Pool({ connectionString: inject('pg17Url'), max: 2 });
+  });
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("finds the key's event within its organization only", async () => {
+    const orgA = await createOrgWithKey(pool);
+    const orgB = await createOrgWithKey(pool);
+    const hash = randomBytes(32);
+    const payloadJson = '{"a":1}';
+    const created = await ingestEvent(pool, {
+      organizationId: orgA.organizationId,
+      apiKeyId: orgA.apiKeyId,
+      eventType: 'order.created',
+      payloadJson,
+      payloadBytes: Buffer.byteLength(payloadJson),
+      occurredAt: null,
+      idempotencyKey: 'lookup-1',
+      requestHash: hash,
+    });
+    if (!created.created) throw new Error('expected created');
+
+    const found = await findEventByIdempotencyKey(pool, orgA.organizationId, 'lookup-1');
+    expect(found).toEqual({
+      id: created.id,
+      eventType: 'order.created',
+      createdAt: created.createdAt,
+      requestHash: hash,
+    });
+    expect(await findEventByIdempotencyKey(pool, orgB.organizationId, 'lookup-1')).toBeUndefined();
+    expect(await findEventByIdempotencyKey(pool, orgA.organizationId, 'other')).toBeUndefined();
   });
 });

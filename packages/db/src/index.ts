@@ -22,6 +22,8 @@ export function createPrismaClient(pool: pg.Pool): PrismaClient {
 }
 
 export {
+  type ExistingKeyedEvent,
+  findEventByIdempotencyKey,
   ingestEvent,
   type IngestEventHooks,
   type IngestEventInput,

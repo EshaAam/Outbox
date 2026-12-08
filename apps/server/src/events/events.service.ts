@@ -5,12 +5,20 @@ import {
   type IngestEventRequest,
   type IngestEventResponse,
 } from '@outbox/contracts';
-import { ingestEvent } from '@outbox/db';
+import { findEventByIdempotencyKey, ingestEvent } from '@outbox/db';
 import type pg from 'pg';
 
 import type { AuthContext } from '../auth/api-key-auth.service.js';
 import { PG_POOL } from '../database/database.module.js';
+import { ApiError } from '../http/errors.js';
 import { serializeEventData } from './event-data.js';
+import { requestHash } from './idempotency.js';
+
+export interface IngestOutcome {
+  readonly accepted: IngestEventResponse;
+  /** True when an earlier request with the same Idempotency-Key already created the event. */
+  readonly replayed: boolean;
+}
 
 @Injectable()
 export class EventsService {
@@ -19,9 +27,18 @@ export class EventsService {
   /**
    * Stores the event and its outbox message atomically (design §9.1). The
    * organization and API key come from the credential, never the body.
+   *
+   * With an Idempotency-Key (design §11.3): a retry of the same request gets
+   * the original event back instead of a duplicate; the same key with a
+   * different request is refused. Keys are scoped per organization.
    */
-  async ingest(auth: AuthContext, request: IngestEventRequest): Promise<IngestEventResponse> {
+  async ingest(
+    auth: AuthContext,
+    request: IngestEventRequest,
+    idempotencyKey?: string,
+  ): Promise<IngestOutcome> {
     const data = serializeEventData(request.data);
+    const hash = idempotencyKey === undefined ? null : requestHash(request);
     const result = await ingestEvent(this.pool, {
       organizationId: auth.organizationId,
       apiKeyId: auth.apiKeyId,
@@ -29,18 +46,43 @@ export class EventsService {
       payloadJson: data.json,
       payloadBytes: data.bytes,
       occurredAt: request.occurred_at === undefined ? null : new Date(request.occurred_at),
-      // Idempotency keys arrive in M1.5.
-      idempotencyKey: null,
-      requestHash: null,
+      idempotencyKey: idempotencyKey ?? null,
+      requestHash: hash,
     });
-    // Without an idempotency key there is nothing to conflict with.
-    if (!result.created) throw new Error('event insert conflicted without an idempotency key');
+    if (result.created) {
+      return { accepted: toResponse(result.id, request.type, result.createdAt), replayed: false };
+    }
 
+    // Only a keyed request can conflict.
+    if (idempotencyKey === undefined || hash === null) {
+      throw new Error('event insert conflicted without an idempotency key');
+    }
+    const existing = await findEventByIdempotencyKey(
+      this.pool,
+      auth.organizationId,
+      idempotencyKey,
+    );
+    // Practically unreachable: the key's event would have to be deleted between
+    // the two statements. A 500 is right; the client's retry then succeeds.
+    if (existing === undefined) throw new Error('idempotency conflict, but no event holds the key');
+    if (!existing.requestHash.equals(hash)) {
+      throw new ApiError(
+        'idempotency_key_reused',
+        'This Idempotency-Key was already used for a different request.',
+      );
+    }
     return {
-      id: encodeTypeId(ID_PREFIX.event, result.id),
-      type: request.type,
-      created_at: result.createdAt.toISOString(),
-      status: 'accepted',
+      accepted: toResponse(existing.id, existing.eventType, existing.createdAt),
+      replayed: true,
     };
   }
+}
+
+function toResponse(id: string, type: string, createdAt: Date): IngestEventResponse {
+  return {
+    id: encodeTypeId(ID_PREFIX.event, id),
+    type,
+    created_at: createdAt.toISOString(),
+    status: 'accepted',
+  };
 }

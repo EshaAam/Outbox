@@ -52,6 +52,10 @@ The code catalogue lives in [`apps/server/src/http/errors.ts`](../apps/server/sr
 
 **415.** The `Content-Type` isn't accepted by this endpoint. JSON endpoints expect `application/json`.
 
+## idempotency_key_reused
+
+**422.** The `Idempotency-Key` was already used in your organization for a **different** request. Nothing was created. A retry of the *same* request (same `type`, `data` and `occurred_at`; key order and whitespace don't matter) isn't an error: it returns `200` with the original event and `Idempotent-Replayed: true`. Use a new key for a new event. Keys are 1–255 visible ASCII characters, are scoped to your organization, and stay reserved for as long as the event is retained.
+
 ## internal_error
 
 **500.** An unexpected server-side failure. The response deliberately contains no details; they're logged under the `request_id`. Retrying with the same `Idempotency-Key` is safe where the endpoint supports one.

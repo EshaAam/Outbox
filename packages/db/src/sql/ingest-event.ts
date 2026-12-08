@@ -28,6 +28,46 @@ export interface IngestEventHooks {
   readonly afterEventInsert?: () => Promise<void>;
 }
 
+export interface ExistingKeyedEvent {
+  readonly id: string;
+  readonly eventType: string;
+  readonly createdAt: Date;
+  readonly requestHash: Buffer;
+}
+
+/**
+ * The event that already owns an idempotency key in this organization, read
+ * after ingestEvent() reported a conflict (design §9.1). The conflicting
+ * insert waited for the first transaction to commit, so under READ COMMITTED
+ * this new statement sees the committed row.
+ */
+export async function findEventByIdempotencyKey(
+  pool: pg.Pool,
+  organizationId: string,
+  idempotencyKey: string,
+): Promise<ExistingKeyedEvent | undefined> {
+  const { rows } = await pool.query<{
+    id: string;
+    event_type: string;
+    created_at: Date;
+    request_hash: Buffer;
+  }>(
+    `SELECT id::text, event_type, created_at, request_hash
+     FROM events
+     WHERE organization_id = $1 AND idempotency_key = $2`,
+    [organizationId, idempotencyKey],
+  );
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : {
+        id: row.id,
+        eventType: row.event_type,
+        createdAt: row.created_at,
+        requestHash: row.request_hash,
+      };
+}
+
 /**
  * The ingestion transaction (design §9.1): the event and its outbox message
  * commit together or not at all, so no event can exist without being
