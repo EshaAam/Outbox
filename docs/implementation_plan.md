@@ -13,7 +13,7 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
 
 ## M0: Foundations
 
-**Goal:** a reproducible, tested, empty-but-real platform. A fresh clone can install, start Postgres and Redis, boot the server in every role, run migrations, and pass tests and CI. No business features.
+**Status: complete (2026-12-08).** **Goal:** a reproducible, tested, empty-but-real platform. A fresh clone can install, start Postgres and Redis, boot the server in every role, run migrations, and pass tests and CI. No business features.
 
 **Exit criteria (design §18.2):** `docker compose up` boots all roles; CI green.
 
@@ -81,15 +81,15 @@ This turns the architecture in [outbox_pipeline.md](outbox_pipeline.md) (§18) i
   - A deliberately broken assertion fails the run (proves the harness isn't vacuous); revert it afterwards. ✅
 - **Design refs:** §15.1.
 
-#### M0.6: CI · `Review` (workflow written; waiting for its first run on GitHub)
+#### M0.6: CI · `Done` (2026-12-08)
 - **Scope:** `.github/workflows/ci.yml`, with two parallel jobs.
   - **checks:** install (pnpm store cache) → lint → format check → typecheck → build → test (Testcontainers on `ubuntu-latest`).
   - **migrations:** a Postgres 17 service; migrate an empty database, check a second run applies nothing, then the `prisma migrate diff --exit-code` drift check.
   - Actions are pinned to commit SHAs, `permissions: contents: read`, and runs on the same ref cancel each other.
   - The repo is public, so GitHub Actions minutes are free ($0 rule).
 - **Acceptance criteria:**
-  - The workflow runs green on a push to `main`.
-  - A lint error makes it fail (verified once, then reverted).
+  - The workflow runs green on a push to `main`. ✅ (run 48008768397)
+  - A lint error makes it fail. ✅ It failed for real in the first run (48007683950), as described in the progress log.
 - **Design refs:** §15.6.
 
 ### Dependency order
@@ -126,6 +126,24 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M0.6 Done. M0 complete.** GitHub Actions CI runs on every push to `main` and on pull requests. Both M0 exit criteria are now met: `docker compose up` boots all roles (M0.3), and CI is green.
+
+  Evidence:
+  - **First run, 48007683950 (commit `6dd39b2`): failed.** The migrations job passed every step. The checks job failed at `pnpm lint`, and the later steps were skipped.
+    - The cause was a real fresh-clone bug that local runs hid. `apps/server`'s test imports types from `@outbox/db/testing`, which come from `packages/db/dist`. A clean checkout has no `dist/` when lint runs, so the type-aware linter saw unresolved types (9 errors).
+    - It reproduced locally by deleting `dist/`: the same 9 errors.
+    - This run also serves as the acceptance check that a lint error fails CI. The failure was genuine, not staged, so no throwaway branch was needed.
+  - **Fix, `8631323`:** `pnpm lint` first builds `packages/*` through Turborepo (cached), the same dependency `typecheck` already has.
+    - Verified locally from a deleted `dist/`.
+    - Verified in a fresh `git clone` of the repo: `install --frozen-lockfile`, `lint`, `format:check` and `typecheck` all exit 0.
+  - **Second run, 48008768397 (commit `8631323`): success.**
+    - checks (73 s): install 4 s, lint 5 s, format 1 s, typecheck 2 s, build 2 s, test 25 s.
+    - migrations (38 s): migrate on an empty database, second run "No pending migrations to apply.", drift check with no differences.
+    - The run's test counts are visible in the run's log on GitHub. Downloading logs through the API needs authentication, so I didn't read them myself; the 25 s duration matches the container tests running.
+  - Actions are pinned to commit SHAs: checkout v7.0.1, pnpm/action-setup v6.1.1 (its annotated tag peeled to the commit `73e4699`), setup-node v7.2.0.
+
+  Not done: `actionlint` couldn't run locally, because the sandbox blocked the Docker command. GitHub's own validation passed in both runs.
 
 - **2026-12-08: M0.5 Done.** The server tests now run against a real, migrated Postgres container, using the `@outbox/db/testing` helper (`startMigratedPostgres`), not a copy. `/readyz` is tested for a 200 response against that database. Class-type DI under Vitest is answered (ADR-0002, updated).
 
