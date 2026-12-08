@@ -3,10 +3,12 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BODY_LIMIT_BYTES, createApp } from '../app.js';
-import type { AppConfig } from '../config/config.js';
+import { Public } from '../auth/auth.decorators.js';
+import { testConfig } from '../testing/test-config.js';
 import { ApiError } from './errors.js';
 
 /** Test-only routes that exercise each error path through the real app. */
+@Public()
 @Controller('v1/test-fixtures')
 class FixtureController {
   @Post('echo')
@@ -30,23 +32,10 @@ class FixtureController {
 @Module({ controllers: [FixtureController] })
 class FixtureModule {}
 
-const config: AppConfig = {
-  nodeEnv: 'test',
-  roles: ['api'],
-  host: '127.0.0.1',
-  port: 0,
-  databaseUrl: 'postgres://outbox:outbox@127.0.0.1:1/outbox',
-  logLevel: 'silent',
-  shutdownTimeoutMs: 5000,
-  allowPrivateTargets: false,
-  allowInsecureHttp: false,
-  failpoints: undefined,
-};
-
 let app: NestFastifyApplication;
 
 beforeAll(async () => {
-  app = await createApp(config, { imports: [FixtureModule] });
+  app = await createApp(testConfig(), { imports: [FixtureModule] });
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
 });

@@ -4,7 +4,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createApp } from '../app.js';
-import type { AppConfig } from '../config/config.js';
+import { testConfig } from '../testing/test-config.js';
 
 // A throwaway, fully migrated Postgres container: never the dev database.
 const CONTAINER_START_TIMEOUT_MS = 180_000;
@@ -15,19 +15,7 @@ describe('/readyz against a real PostgreSQL', () => {
 
   beforeAll(async () => {
     database = await startMigratedPostgres();
-    const config: AppConfig = {
-      nodeEnv: 'test',
-      roles: ['api'],
-      host: '127.0.0.1',
-      port: 0,
-      databaseUrl: database.url,
-      logLevel: 'silent',
-      shutdownTimeoutMs: 5000,
-      allowPrivateTargets: false,
-      allowInsecureHttp: false,
-      failpoints: undefined,
-    };
-    app = await createApp(config);
+    app = await createApp(testConfig({ databaseUrl: database.url }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   }, CONTAINER_START_TIMEOUT_MS);

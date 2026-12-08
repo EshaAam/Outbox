@@ -144,7 +144,7 @@ flowchart LR
   - A thrown `Error('secret detail')` returns a 500 whose body doesn't contain the message. ✅
   - An inbound `x-request-id` with bad characters or excess length is replaced, not echoed. ✅
 
-#### M1.2: API keys and the authentication guard · `Ready`
+#### M1.2: API keys and the authentication guard · `Done` (2026-12-08)
 - **Scope:**
   - Migration: an `api_keys` table with `id`, `organization_id` (FK), `name`, `lookup_prefix` (unique), `key_hash bytea`, `scopes text[]` (CHECK: known scopes only), `created_at`, `expires_at`, `revoked_at`, `last_used_at`, and `UNIQUE (organization_id, id)` as the composite-FK target.
   - Pure functions: key generation in the form `obx_sk_<8-char lookup>_<32-char base62>`, using `crypto.randomBytes` with rejection sampling so there's no modulo bias; `HMAC-SHA256(pepper, key)`; format parsing.
@@ -160,7 +160,7 @@ flowchart LR
   - Generation property tests: format regex, alphabet, and uniqueness over 10,000 keys.
   - The server image still builds, starts and passes `/readyz`.
 
-#### M1.3: `events` and `outbox_messages` tables · `Backlog` (needs M1.2)
+#### M1.3: `events` and `outbox_messages` tables · `Ready`
 - **Scope:**
   - Migration for `events`: `id`, `organization_id`, `event_type` (CHECK against the §7.3 regex), `payload jsonb`, `payload_bytes` (CHECK ≤ 262144), `idempotency_key` (CHECK 1–255 characters), `request_hash bytea`, `api_key_id`, `occurred_at`, `created_at`.
     - Composite FK `(organization_id, api_key_id) → api_keys (organization_id, id)`.
@@ -257,6 +257,43 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.2 Done.** API keys and authentication are in place.
+  - **Migration `api_keys`:** CHECK constraints for known scopes, non-empty scopes, prefix format, a 32-byte hash and the name length. `UNIQUE (organization_id, id)` is the target for later composite FKs.
+  - **Pure key functions:** generation with rejection sampling, parsing, `HMAC-SHA256(pepper)`.
+  - **`OUTBOX_API_KEY_PEPPER`:** required, at least 32 bytes; production refuses the public development value.
+  - **Auth:** a global, deny-by-default `ApiKeyGuard` with `@RequireScopes()`, `@Public()` and `@Auth()`. A route with neither decorator fails closed with a 500. Every invalid key gets the same 401 `invalid_credentials` with `WWW-Authenticate: Bearer`, and an unknown prefix is compared against a dummy hash, so timing doesn't reveal which prefixes exist. A missing scope returns 403 `insufficient_scope`.
+  - **`last_used_at`:** an in-process throttle with an injected `Clock`, plus a conditional `UPDATE` judged by the database clock.
+  - **Keys are created from the command line** with `pnpm api-key:create`.
+  - **Prisma** is now wired into the server through `PRISMA` (built from `PG_POOL`; disconnected before the pool on shutdown). `@outbox/db` is a runtime dependency, and the Docker image builds and ships it.
+
+  Found while building:
+  - Prisma's `Bytes` type needs a `Uint8Array` backed by a plain `ArrayBuffer`. A Node `Buffer` doesn't qualify under TypeScript 6's typed-array generics, so the 32 bytes are copied rather than cast.
+  - `pnpm deploy --prod` would rerun the database package's `postinstall` (`prisma generate`) without the Prisma CLI. The image uses `--ignore-scripts`, because the client is already compiled into the package's `dist`.
+  - The Compose stack is a local development environment with public credentials, so it now sets `NODE_ENV=development`. Otherwise the production image would correctly refuse the development pepper.
+  - Three test files each built a full config by hand. They now share `src/testing/test-config.ts`, and the database package's migration test counts the migration folders instead of expecting exactly one.
+
+  Evidence:
+  - Migration applied to the dev database, and `prisma migrate diff --exit-code` reported "No difference detected", so the CHECK constraints don't cause drift.
+  - **Tests:** server 11 files and database package 3, all passing.
+    - Auth unit tests (24): format, 10,000 unique keys and prefixes, a uniformity check over 62 symbols, parse and Bearer edge cases, HMAC depends on key and pepper.
+    - Throttle (2), with a fake clock.
+    - Config (5 new): pepper required, at least 32 bytes, development value refused only in production, never echoed.
+    - **Real Postgres (16):**
+      - a valid key resolves its own organization, key ID and scopes, and organization B's key resolves to organization B;
+      - a future expiry is accepted;
+      - 401 for a missing header, the Basic scheme, a malformed key, an unknown prefix, the wrong secret, a revoked key and an expired key (expiry set relative to the database's `now()`);
+      - identical `detail` for all invalid keys;
+      - 403 with the missing scope named, including the multi-scope case;
+      - 500 for a route with no auth policy;
+      - only the HMAC is stored (the row's text doesn't contain the secret);
+      - `last_used_at` is set once and unchanged by a second request.
+  - **Mutation checks (each failed the intended tests, then reverted byte-for-byte):**
+    - removing the active check: the revoked, expired and same-answer tests failed;
+    - removing rejection sampling: the uniformity test failed;
+    - letting undecorated routes through: the fail-closed test failed.
+  - **CLI against the dev database:** the seed is idempotent. An unknown scope prints usage and exits 1, and an unknown organization prints a clear message and exits 1. A valid run printed the key once; the row holds the prefix, a 32-byte hash and `{events:write,events:read}`.
+  - **Container:** the image builds with `@outbox/db`, is healthy and returns 200 from `/readyz`. Unknown routes return problem+json. A real Prisma query inside the image returned `organizations=1 api_keys=1`. Stopping exits 0.
 
 - **2026-12-08: M1 planned; M1.1 Done.** M1 is broken into eight tasks with decisions D1–D7 (above).
   - **M1.1:** every error becomes RFC 9457 problem+json with a stable `code` (catalogue in `apps/server/src/http/errors.ts`, documented in `docs/errors.md`).

@@ -1,6 +1,8 @@
 import { type DynamicModule, Module, type Type } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 
+import { AuthModule } from './auth/auth.module.js';
+import { ClockModule } from './clock.js';
 import type { AppConfig } from './config/config.js';
 import { ConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
@@ -17,8 +19,11 @@ export class AppModule {
       module: AppModule,
       imports: [
         ConfigModule.forRoot(config),
+        ClockModule,
         LoggingModule.forRoot(config),
         DatabaseModule,
+        // In every role: its guard is global and deny-by-default.
+        AuthModule,
         HealthModule,
         ...modulesForRoles(config.roles),
         ...extraImports,

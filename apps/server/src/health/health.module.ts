@@ -2,6 +2,7 @@ import { Controller, Get, Inject, Logger, Module, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import type pg from 'pg';
 
+import { Public } from '../auth/auth.decorators.js';
 import { PG_POOL } from '../database/database.module.js';
 
 const READINESS_TIMEOUT_MS = 2000;
@@ -14,6 +15,7 @@ type ReadinessBody =
  * Mounted in every role, so worker- and dispatcher-only containers can be
  * health-checked too.
  */
+@Public()
 @Controller()
 export class HealthController {
   private readonly logger = new Logger('Health');

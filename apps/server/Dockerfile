@@ -10,21 +10,28 @@ WORKDIR /repo
 
 FROM base AS build
 # Manifests first: the dependency layer is rebuilt only when they change, not on
-# every source edit.
+# every source edit. packages/db's schema and Prisma config come along because
+# its postinstall generates the Prisma client from them.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
+COPY packages/db/package.json packages/db/prisma.config.ts packages/db/
+COPY packages/db/prisma/ packages/db/prisma/
 RUN pnpm install --frozen-lockfile --filter @outbox/server...
 COPY tsconfig.base.json ./
+COPY packages/db/ packages/db/
 COPY apps/server/ apps/server/
-RUN pnpm --filter @outbox/server build \
- && pnpm --filter @outbox/server deploy --prod --legacy /out
+# Builds @outbox/db (Prisma client + tsc) before the server, in dependency order.
+RUN pnpm --filter @outbox/server... run build
+# Production dependencies and compiled output only. --ignore-scripts: the Prisma
+# client is already generated and compiled into @outbox/db's dist, and the
+# Prisma CLI (a dev dependency) isn't installed here to run postinstall again.
+RUN pnpm --filter @outbox/server deploy --prod --legacy --ignore-scripts /out
 
 FROM node:26.14.0-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000
 WORKDIR /app
-# Production dependencies and compiled output only: no sources, tests or dev tools.
 COPY --from=build --chown=node:node /out ./
 USER node
 EXPOSE 3000

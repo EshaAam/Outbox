@@ -5,7 +5,7 @@ import type pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from './app.js';
-import { type AppConfig, ROLES, type Role } from './config/config.js';
+import { ROLES, type Role } from './config/config.js';
 import { PG_POOL } from './database/database.module.js';
 import {
   ApiModule,
@@ -16,25 +16,11 @@ import {
 } from './roles/role-modules.js';
 import { createShutdownHandler } from './shutdown.js';
 import { allRoleCombinations } from './testing/role-combinations.js';
+import { testConfig } from './testing/test-config.js';
 
 // Nothing listens on port 1, so connections are refused immediately. These tests
 // don't need a database; /readyz against a real one is covered in M0.5.
 const UNREACHABLE_DB = 'postgres://outbox:outbox@127.0.0.1:1/outbox';
-
-function testConfig(roles: readonly Role[]): AppConfig {
-  return {
-    nodeEnv: 'test',
-    roles,
-    host: '127.0.0.1',
-    port: 0,
-    databaseUrl: UNREACHABLE_DB,
-    logLevel: 'silent',
-    shutdownTimeoutMs: 5000,
-    allowPrivateTargets: false,
-    allowInsecureHttp: false,
-    failpoints: undefined,
-  };
-}
 
 let app: NestFastifyApplication | undefined;
 
@@ -44,7 +30,7 @@ afterEach(async () => {
 });
 
 async function boot(roles: readonly Role[]): Promise<NestFastifyApplication> {
-  app = await createApp(testConfig(roles));
+  app = await createApp(testConfig({ roles, databaseUrl: UNREACHABLE_DB }));
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   return app;

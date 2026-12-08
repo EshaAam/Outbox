@@ -9,6 +9,8 @@ export interface AppConfig {
   readonly host: string;
   readonly port: number;
   readonly databaseUrl: string;
+  /** Server-side secret mixed into every API-key hash (design §7.3). Never log it. */
+  readonly apiKeyPepper: string;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
   readonly shutdownTimeoutMs: number;
   readonly allowPrivateTargets: boolean;
@@ -16,6 +18,12 @@ export interface AppConfig {
   /** Raw failpoint spec; parsed by the failpoint registry when it exists (M3/M4). */
   readonly failpoints: string | undefined;
 }
+
+/**
+ * The pepper documented in .env.example and used by docker compose for local
+ * development. Anyone can read it, so production refuses to start with it.
+ */
+export const DEVELOPMENT_API_KEY_PEPPER = 'dev-only-api-key-pepper-never-use-in-production';
 
 export type ConfigResult = { ok: true; config: AppConfig } | { ok: false; errors: string[] };
 
@@ -55,6 +63,11 @@ const databaseUrl = z.string({ error: 'is required' }).refine(
   'must be a postgres:// or postgresql:// URL',
 );
 
+const apiKeyPepper = z
+  .string({ error: 'is required' })
+  // 256 bits: as strong as the HMAC-SHA256 it keys.
+  .refine((value) => Buffer.byteLength(value, 'utf8') >= 32, 'must be at least 32 bytes');
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -62,6 +75,7 @@ const envSchema = z
     HOST: z.string().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DATABASE_URL: databaseUrl,
+    OUTBOX_API_KEY_PEPPER: apiKeyPepper,
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -82,6 +96,13 @@ const envSchema = z
           message: 'is a development-only flag and must not be true in production',
         });
       }
+    }
+    if (env.OUTBOX_API_KEY_PEPPER === DEVELOPMENT_API_KEY_PEPPER) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OUTBOX_API_KEY_PEPPER'],
+        message: 'is the public development value and must not be used in production',
+      });
     }
     if (env.OUTBOX_FAILPOINTS !== undefined) {
       ctx.addIssue({
@@ -126,6 +147,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       host: values.HOST,
       port: values.PORT,
       databaseUrl: values.DATABASE_URL,
+      apiKeyPepper: values.OUTBOX_API_KEY_PEPPER,
       logLevel: values.LOG_LEVEL,
       shutdownTimeoutMs: values.SHUTDOWN_TIMEOUT_MS,
       allowPrivateTargets: values.OUTBOX_ALLOW_PRIVATE_TARGETS,

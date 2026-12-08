@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { allRoleCombinations } from '../testing/role-combinations.js';
-import { loadConfig, type AppConfig } from './config.js';
+import { type AppConfig, DEVELOPMENT_API_KEY_PEPPER, loadConfig } from './config.js';
 
-const BASE = { DATABASE_URL: 'postgres://outbox:outbox@127.0.0.1:5432/outbox' };
+const PEPPER = 'a-test-pepper-that-is-at-least-32-bytes-long';
+const BASE = {
+  DATABASE_URL: 'postgres://outbox:outbox@127.0.0.1:5432/outbox',
+  OUTBOX_API_KEY_PEPPER: PEPPER,
+};
 
 function ok(env: Record<string, string | undefined>): AppConfig {
   const result = loadConfig(env);
@@ -25,6 +29,7 @@ describe('loadConfig: defaults', () => {
       host: '127.0.0.1',
       port: 3000,
       databaseUrl: BASE.DATABASE_URL,
+      apiKeyPepper: PEPPER,
       logLevel: 'info',
       shutdownTimeoutMs: 10000,
       allowPrivateTargets: false,
@@ -67,16 +72,16 @@ describe('loadConfig: DATABASE_URL', () => {
   it.each(['postgres://u:p@db:5432/outbox', 'postgresql://u:p@db:5432/outbox'])(
     'accepts %s',
     (url) => {
-      expect(ok({ DATABASE_URL: url }).databaseUrl).toBe(url);
+      expect(ok({ ...BASE, DATABASE_URL: url }).databaseUrl).toBe(url);
     },
   );
 
   it('is required', () => {
-    expect(errors({})).toEqual(['DATABASE_URL: is required']);
+    expect(errors({ OUTBOX_API_KEY_PEPPER: PEPPER })).toEqual(['DATABASE_URL: is required']);
   });
 
   it.each(['mysql://u:p@db/outbox', 'not a url', 'redis://localhost:6379'])('rejects %s', (url) => {
-    expect(errors({ DATABASE_URL: url })).toEqual([
+    expect(errors({ ...BASE, DATABASE_URL: url })).toEqual([
       'DATABASE_URL: must be a postgres:// or postgresql:// URL',
     ]);
   });
@@ -148,9 +153,50 @@ describe('loadConfig: secrets never appear in errors', () => {
     ['malformed URL with a password', `postgres://outbox:${SECRET}@db:notaport/outbox`],
     ['wrong scheme with a password', `mysql://outbox:${SECRET}@db/outbox`],
   ])('%s', (_label, url) => {
-    const output = errors({ DATABASE_URL: url, PORT: 'abc' }).join('\n');
+    const output = errors({ ...BASE, DATABASE_URL: url, PORT: 'abc' }).join('\n');
     expect(output).toContain('DATABASE_URL');
     expect(output).not.toContain(SECRET);
     expect(output).not.toContain(url);
+  });
+});
+
+describe('loadConfig: OUTBOX_API_KEY_PEPPER', () => {
+  it('is required', () => {
+    expect(errors({ DATABASE_URL: BASE.DATABASE_URL })).toEqual([
+      'OUTBOX_API_KEY_PEPPER: is required',
+    ]);
+  });
+
+  it('must be at least 32 bytes', () => {
+    expect(errors({ ...BASE, OUTBOX_API_KEY_PEPPER: 'x'.repeat(31) })).toEqual([
+      'OUTBOX_API_KEY_PEPPER: must be at least 32 bytes',
+    ]);
+    expect(ok({ ...BASE, OUTBOX_API_KEY_PEPPER: 'x'.repeat(32) }).apiKeyPepper).toHaveLength(32);
+  });
+
+  it.each(['development', 'test'])('allows the public development value in %s', (nodeEnv) => {
+    const config = ok({
+      ...BASE,
+      NODE_ENV: nodeEnv,
+      OUTBOX_API_KEY_PEPPER: DEVELOPMENT_API_KEY_PEPPER,
+    });
+    expect(config.apiKeyPepper).toBe(DEVELOPMENT_API_KEY_PEPPER);
+  });
+
+  it('refuses the public development value in production', () => {
+    expect(
+      errors({
+        ...BASE,
+        NODE_ENV: 'production',
+        OUTBOX_API_KEY_PEPPER: DEVELOPMENT_API_KEY_PEPPER,
+      }),
+    ).toEqual([
+      'OUTBOX_API_KEY_PEPPER: is the public development value and must not be used in production',
+    ]);
+  });
+
+  it('never echoes the pepper in an error', () => {
+    const short = 'secret-but-too-short';
+    expect(errors({ ...BASE, OUTBOX_API_KEY_PEPPER: short }).join('\n')).not.toContain(short);
   });
 });

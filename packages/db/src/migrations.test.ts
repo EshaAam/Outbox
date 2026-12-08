@@ -1,7 +1,16 @@
+import { readdirSync } from 'node:fs';
+
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { migrate } from './testing/postgres.js';
+
+// Every migration folder in the repo; the tests check all of them were applied.
+const MIGRATIONS = readdirSync(new URL('../prisma/migrations', import.meta.url), {
+  withFileTypes: true,
+})
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name);
 
 describe('migrations (PostgreSQL 17)', () => {
   let pool: pg.Pool;
@@ -13,8 +22,11 @@ describe('migrations (PostgreSQL 17)', () => {
     await pool.end();
   });
 
-  it('applied the initial migration to the empty database', () => {
-    expect(inject('pg17FirstMigrateOutput')).toContain('20261207213104_init');
+  it('applied every migration to the empty database', () => {
+    expect(MIGRATIONS.length).toBeGreaterThan(0);
+    for (const migration of MIGRATIONS) {
+      expect(inject('pg17FirstMigrateOutput')).toContain(migration);
+    }
     expect(inject('pg17FirstMigrateOutput')).toContain(
       'All migrations have been successfully applied.',
     );
@@ -27,7 +39,7 @@ describe('migrations (PostgreSQL 17)', () => {
     const { rows } = await pool.query<{ applied: string }>(
       'SELECT count(*) AS applied FROM _prisma_migrations WHERE finished_at IS NOT NULL',
     );
-    expect(Number(rows[0]?.applied)).toBe(1);
+    expect(Number(rows[0]?.applied)).toBe(MIGRATIONS.length);
   });
 
   it('creates organizations with the expected columns', async () => {

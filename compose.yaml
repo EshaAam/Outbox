@@ -67,8 +67,14 @@ services:
       dockerfile: apps/server/Dockerfile
     image: outbox-server:dev
     environment:
+      # This stack is a local development environment with throwaway, public
+      # credentials, so it runs as development: production refuses the public
+      # development pepper below. Real deployments set their own pepper and keep
+      # the image's NODE_ENV=production.
+      NODE_ENV: development
       OUTBOX_ROLES: ${OUTBOX_ROLES:-api,dispatcher,worker}
       DATABASE_URL: postgres://${POSTGRES_USER:-outbox}:${POSTGRES_PASSWORD:-outbox}@postgres:5432/${POSTGRES_DB:-outbox}
+      OUTBOX_API_KEY_PEPPER: ${OUTBOX_API_KEY_PEPPER:-dev-only-api-key-pepper-never-use-in-production}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
     ports:

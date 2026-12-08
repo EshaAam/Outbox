@@ -24,5 +24,32 @@ model Organization {
   slug      String   @unique
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  apiKeys ApiKey[]
+
   @@map("organizations")
+}
+
+/// Machine credentials (design §7.3). Only an HMAC of the key is stored; the
+/// plaintext is shown once at creation. Scope, format and hash-length rules are
+/// CHECK constraints in the migration (Prisma doesn't model CHECKs).
+model ApiKey {
+  id             String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  /// The non-secret 8-character part of the key, used to find the row.
+  lookupPrefix   String    @unique @map("lookup_prefix")
+  /// HMAC-SHA256(pepper, full key): 32 bytes.
+  keyHash        Bytes     @map("key_hash")
+  scopes         String[]
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  /// Target for composite foreign keys from tenant tables (e.g. events), so the
+  /// database rejects a reference to another organization's key.
+  @@unique([organizationId, id])
+  @@map("api_keys")
 }

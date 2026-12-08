@@ -11,9 +11,11 @@
     "dev": "nest start --watch --exec \"node --env-file-if-exists=../../.env --enable-source-maps\" | pino-pretty",
     "start": "node --enable-source-maps dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "api-key:create": "node --env-file-if-exists=../../.env dist/cli/create-api-key.js"
   },
   "dependencies": {
+    "@outbox/db": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",
@@ -29,7 +31,6 @@
   "devDependencies": {
     "@nestjs/cli": "12.0.15",
     "@nestjs/testing": "12.6.3",
-    "@outbox/db": "workspace:*",
     "@types/pg": "8.23.1",
     "pino-pretty": "13.2.0",
     "vitest": "5.1.2"

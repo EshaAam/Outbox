@@ -32,6 +32,14 @@ The code catalogue lives in [`apps/server/src/http/errors.ts`](../apps/server/sr
 
 **400.** The JSON is well-formed but breaks the endpoint's rules. `errors` lists each problem with its field path.
 
+## invalid_credentials
+
+**401.** The request has no valid API key: the `Authorization` header is missing, malformed, or names a key that is unknown, revoked or expired. The response carries `WWW-Authenticate: Bearer`. Every invalid key gets the same answer on purpose, so responses don't reveal which keys exist. Send `Authorization: Bearer obx_sk_…`.
+
+## insufficient_scope
+
+**403.** The API key is valid but lacks a scope this endpoint requires. `detail` names the missing scope. Scopes: `events:write`, `events:read`, `endpoints:manage`, `deliveries:read`, `deliveries:replay`.
+
 ## not_found
 
 **404.** No such route or resource. This is also the answer for a resource that belongs to another organization, and for a malformed ID, so responses never reveal which IDs exist.

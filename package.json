@@ -26,6 +26,7 @@
     "db:migrate": "pnpm --filter @outbox/db migrate",
     "db:migrate:dev": "pnpm --filter @outbox/db migrate:dev",
     "db:seed": "pnpm --filter @outbox/db seed",
+    "api-key:create": "turbo run build --filter=@outbox/server... --output-logs=errors-only && pnpm --filter @outbox/server api-key:create",
     "infra:up": "docker compose up -d --wait postgres redis",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes"
