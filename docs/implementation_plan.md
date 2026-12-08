@@ -213,7 +213,7 @@ flowchart LR
   - A malformed or tampered cursor returns 400 `invalid_cursor`.
   - Organization B gets 404 for organization A's event ID and never sees A's events in a list. Malformed IDs also return 404.
 
-#### M1.7: Ingestion rate limiting · `Ready`
+#### M1.7: Ingestion rate limiting · `Done` (2026-12-08)
 - **Scope:**
   - Pin `rate-limiter-flexible` and `ioredis`.
   - Per-key and per-organization limits on `POST /v1/events`, set by config (D6).
@@ -257,6 +257,45 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.7 done.** Ingestion rate limiting.
+  - **New dependencies, pinned:**
+    - `ioredis` 6.1.1. BullMQ 6 accepts `ioredis >= 5` as its peer, so M2 needs no second Redis client.
+    - `rate-limiter-flexible` 11.7.1, which has no dependencies.
+    - `testcontainers` 12.2.2, as a server dev dependency.
+  - **`RedisModule`:** the one connection per process. It fails fast (`enableOfflineQueue: false`, `commandTimeout` 500 ms) and reconnects in the background. Logging records the transition to down and back, not every reconnect attempt. On shutdown it sends `QUIT` if connected and disconnects otherwise.
+  - **`IngestRateLimitInterceptor` on `POST /v1/events`:**
+    - per-key (default 300/minute) and per-organization (default 600/minute) limits, from config;
+    - Redis counters keyed by UUIDs only, with `insuranceLimiter` (in memory, per process) when Redis is down;
+    - runs after auth and before body validation, so invalid requests count too;
+    - `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` on every response, showing the tighter limit; `Retry-After` only on the 429 (`rate_limited`, a new documented code).
+  - **New config:** `REDIS_URL` (required, `redis://` or `rediss://`, never echoed) and the two limits.
+  - **`/readyz`:** reports `checks.redis` and stays ready without it.
+  - Design v0.2.4 records the fixed-window deviation.
+
+  Evidence:
+  - Config tests (11 new): required, both schemes, a URL with a password not echoed, limit parsing and rejections.
+  - **Real Redis and Postgres (6 tests):**
+    - remaining goes 2/1/0, then 429 with `Retry-After` between 1 and 60 and no `Retry-After` on 202s;
+    - the organization limit across 2 keys (the 429 reports limit 5);
+    - organizations are independent;
+    - 3 invalid bodies use up the key, so the next valid request gets 429;
+    - Redis holds only `rl:ingest:(key|org):<uuid>` and no `obx_sk_`;
+    - **with the Redis container stopped mid-test: 202, 202, 202, then 429 (the in-memory fallback, same limits), the slowest request under 500 ms, and `/readyz` returns 200 `{postgres: up, redis: down}`.**
+  - The existing ingest and idempotency tests run with Redis unreachable (test config), so they're an ongoing check that ingestion doesn't need Redis.
+  - **Test infrastructure, after the developer reported about 5 GB in Docker's WSL VM during test runs:** every server integration file had started its own Postgres container, up to 6 at once plus the database package's 2 and Redis.
+    - Server tests now share **one** migrated Postgres from a Vitest global setup.
+    - Files use `uniqueSlug()` and scope their counts to their own organizations, so parallel files can't disturb each other. Two count queries were scoped as part of this.
+    - Bound: 2 Postgres (database package) + 1 Postgres + 1 Redis (server), plus Testcontainers' cleanup container. Peak observed by 1-second sampling across two full runs: 3.
+  - **A flaky test, fixed in the test:** the countdown test failed once under load. It started counting before the app's Redis connection was ready, and until then the limiter (correctly) uses its in-memory fallback, whose counts differ. The test now waits for Redis to be `ready`. Two full runs afterwards: 379/379 each time.
+  - **Mutation checks, both reverted:**
+    - removing the fallback failed the outage test;
+    - making readiness require Redis failed 2 readiness tests.
+  - **End to end, containerized stack (per-key limit 3 for the run, defaults restored after):**
+    - 202 with remaining 2/1/0, then 429 with `retry-after: 60`;
+    - Redis held only `rl:ingest:key:<uuid>` and `rl:ingest:org:<uuid>`;
+    - `docker compose stop redis`: a POST still returned 202, and `/readyz` returned 200 `{redis: down}`;
+    - `start`: `{redis: up}`, with exactly one "unavailable" and one "available again" log line.
 
 - **2026-12-08: Tooling fix, live types for workspace packages** ([ADR-0004](adr/0004-live-types-for-workspace-packages.md)).
   - **The trigger:** after M1.6, the developer's editor showed 4 ESLint errors in `cursor.ts` ("`.createdAtMicros` on a type that cannot be resolved"), while `pnpm lint` was clean.

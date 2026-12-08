@@ -1,15 +1,21 @@
 import { Controller, Get, Inject, Logger, Module, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import type { Redis } from 'ioredis';
 import type pg from 'pg';
 
 import { Public } from '../auth/auth.decorators.js';
 import { PG_POOL } from '../database/database.module.js';
+import { REDIS } from '../redis/redis.module.js';
 
 const READINESS_TIMEOUT_MS = 2000;
+const REDIS_PING_TIMEOUT_MS = 500;
 
-type ReadinessBody =
-  | { status: 'ready'; checks: { postgres: 'up' } }
-  | { status: 'unavailable'; checks: { postgres: 'down' } };
+type Check = 'up' | 'down';
+
+interface ReadinessBody {
+  status: 'ready' | 'unavailable';
+  checks: { postgres: Check; redis: Check };
+}
 
 /**
  * Mounted in every role, so worker- and dispatcher-only containers can be
@@ -20,7 +26,10 @@ type ReadinessBody =
 export class HealthController {
   private readonly logger = new Logger('Health');
 
-  constructor(@Inject(PG_POOL) private readonly pool: pg.Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject(REDIS) private readonly redis: Redis,
+  ) {}
 
   /** Liveness: the process is up and serving. Checks no dependencies. */
   @Get('healthz')
@@ -29,20 +38,29 @@ export class HealthController {
   }
 
   /**
-   * Readiness: Postgres answers. Redis isn't checked yet; nothing uses it
-   * until BullMQ arrives (M2), and even then it is reported, not required.
+   * Readiness depends on Postgres only, the source of truth. Redis is
+   * reported but never makes the process unready: ingestion keeps working
+   * without it (design §12.6, §13.2), and Redis state is reconstructible.
    */
   // Health bodies are a contract with orchestrators, not API errors, so the 503
   // is set here directly rather than thrown (which would become problem+json).
   @Get('readyz')
   async readyz(@Res({ passthrough: true }) reply: FastifyReply): Promise<ReadinessBody> {
+    const [postgres, redis] = await Promise.all([
+      this.check('Postgres', () => this.pool.query('SELECT 1'), READINESS_TIMEOUT_MS),
+      this.check('Redis', () => this.redis.ping(), REDIS_PING_TIMEOUT_MS),
+    ]);
+    if (postgres === 'down') void reply.status(503);
+    return { status: postgres === 'up' ? 'ready' : 'unavailable', checks: { postgres, redis } };
+  }
+
+  private async check(name: string, probe: () => Promise<unknown>, ms: number): Promise<Check> {
     try {
-      await withTimeout(this.pool.query('SELECT 1'), READINESS_TIMEOUT_MS);
-      return { status: 'ready', checks: { postgres: 'up' } };
+      await withTimeout(probe(), ms);
+      return 'up';
     } catch (error) {
-      this.logger.warn({ err_code: errorCode(error) }, 'readiness check failed: Postgres');
-      void reply.status(503);
-      return { status: 'unavailable', checks: { postgres: 'down' } };
+      this.logger.warn({ err_code: errorCode(error) }, `readiness check: ${name} down`);
+      return 'down';
     }
   }
 }

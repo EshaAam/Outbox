@@ -9,5 +9,7 @@
     "outDir": "dist",
     "sourceMap": true
   },
+  // Only src/: tsconfig.json also includes vitest.config.ts, outside rootDir.
+  "include": ["src"],
   "exclude": ["src/**/*.test.ts", "src/testing"]
 }

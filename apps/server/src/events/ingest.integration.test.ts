@@ -1,14 +1,13 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { uuidFromTypeId } from '@outbox/contracts';
 import type { PrismaClient } from '@outbox/db';
-import { type MigratedPostgres, startMigratedPostgres } from '@outbox/db/testing';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { issueApiKey } from '../auth/issue-api-key.js';
 import { PRISMA } from '../database/database.module.js';
-import { TEST_API_KEY_PEPPER, testConfig } from '../testing/test-config.js';
+import { TEST_API_KEY_PEPPER, testConfig, uniqueSlug } from '../testing/test-config.js';
 
 interface Accepted {
   id: string;
@@ -23,20 +22,20 @@ interface Problem {
 }
 
 describe('POST /v1/events against a real PostgreSQL', () => {
-  let database: MigratedPostgres | undefined;
   let app: NestFastifyApplication | undefined;
   let sql: pg.Pool | undefined;
   const org = { id: '', writeKey: '', writeKeyId: '', readKey: '' };
 
   beforeAll(async () => {
-    database = await startMigratedPostgres();
-    app = await createApp(testConfig({ databaseUrl: database.url, roles: ['api'] }));
+    app = await createApp(testConfig({ databaseUrl: inject('databaseUrl'), roles: ['api'] }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    sql = new pg.Pool({ connectionString: database.url, max: 2 });
+    sql = new pg.Pool({ connectionString: inject('databaseUrl'), max: 2 });
 
     const prisma = app.get<PrismaClient>(PRISMA);
-    org.id = (await prisma.organization.create({ data: { name: 'A', slug: 'org-a' } })).id;
+    org.id = (
+      await prisma.organization.create({ data: { name: 'A', slug: uniqueSlug('org-a') } })
+    ).id;
     const write = await issueApiKey(prisma, TEST_API_KEY_PEPPER, {
       organizationId: org.id,
       name: 'writer',
@@ -56,7 +55,6 @@ describe('POST /v1/events against a real PostgreSQL', () => {
   afterAll(async () => {
     await sql?.end();
     await app?.close();
-    await database?.stop();
   });
 
   function db(): pg.Pool {
@@ -177,13 +175,20 @@ describe('POST /v1/events against a real PostgreSQL', () => {
   });
 
   it('writes nothing when a request is rejected', async () => {
-    const before = await db().query<{ n: string }>('SELECT count(*) AS n FROM events');
+    // Scoped to this file's organization: other test files share the database.
+    const count = async () =>
+      (
+        await db().query<{ n: string }>(
+          'SELECT count(*) AS n FROM events WHERE organization_id = $1',
+          [org.id],
+        )
+      ).rows[0]?.n;
+    const before = await count();
 
     await post({ ...VALID, type: 'BAD' });
     await post(VALID, org.readKey);
 
-    const after = await db().query<{ n: string }>('SELECT count(*) AS n FROM events');
-    expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
+    expect(await count()).toBe(before);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   Post,
   Query,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   type EventDetail,
@@ -25,6 +26,7 @@ import type { FastifyReply } from 'fastify';
 import type { AuthContext } from '../auth/api-key-auth.service.js';
 import { Auth, RequireScopes } from '../auth/auth.decorators.js';
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js';
+import { IngestRateLimitInterceptor } from '../rate-limit/ingest-rate-limit.interceptor.js';
 import { EventsService } from './events.service.js';
 import { parseIdempotencyKey } from './idempotency.js';
 
@@ -40,6 +42,7 @@ export class EventsController {
   @Post()
   @HttpCode(202)
   @RequireScopes('events:write')
+  @UseInterceptors(IngestRateLimitInterceptor)
   async ingest(
     @Auth() auth: AuthContext,
     @Body(new ZodValidationPipe(ingestEventRequestSchema)) body: IngestEventRequest,
@@ -71,5 +74,5 @@ export class EventsController {
 }
 
 /** Mounted by the api role only. */
-@Module({ controllers: [EventsController], providers: [EventsService] })
+@Module({ controllers: [EventsController], providers: [EventsService, IngestRateLimitInterceptor] })
 export class EventsModule {}

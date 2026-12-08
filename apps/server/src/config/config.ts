@@ -9,6 +9,11 @@ export interface AppConfig {
   readonly host: string;
   readonly port: number;
   readonly databaseUrl: string;
+  /** Redis for rate-limit counters now, BullMQ job IDs from M2. May contain a password. */
+  readonly redisUrl: string;
+  /** POST /v1/events limits per minute (design §12.6, plan M1-D6). */
+  readonly ingestRateLimitPerKey: number;
+  readonly ingestRateLimitPerOrg: number;
   /** Server-side secret mixed into every API-key hash (design §7.3). Never log it. */
   readonly apiKeyPepper: string;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
@@ -63,6 +68,22 @@ const databaseUrl = z.string({ error: 'is required' }).refine(
   'must be a postgres:// or postgresql:// URL',
 );
 
+const redisUrl = z.string({ error: 'is required' }).refine(
+  (value) => {
+    try {
+      const { protocol } = new URL(value);
+      return protocol === 'redis:' || protocol === 'rediss:';
+    } catch {
+      return false;
+    }
+  },
+  // Never echo the value: it can contain a password.
+  'must be a redis:// or rediss:// URL',
+);
+
+const perMinuteLimit = (fallback: number) =>
+  z.coerce.number().int().min(1).max(1_000_000).default(fallback);
+
 const apiKeyPepper = z
   .string({ error: 'is required' })
   // 256 bits: as strong as the HMAC-SHA256 it keys.
@@ -76,6 +97,9 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DATABASE_URL: databaseUrl,
     OUTBOX_API_KEY_PEPPER: apiKeyPepper,
+    REDIS_URL: redisUrl,
+    OUTBOX_INGEST_RATE_LIMIT_PER_KEY: perMinuteLimit(300),
+    OUTBOX_INGEST_RATE_LIMIT_PER_ORG: perMinuteLimit(600),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -148,6 +172,9 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       port: values.PORT,
       databaseUrl: values.DATABASE_URL,
       apiKeyPepper: values.OUTBOX_API_KEY_PEPPER,
+      redisUrl: values.REDIS_URL,
+      ingestRateLimitPerKey: values.OUTBOX_INGEST_RATE_LIMIT_PER_KEY,
+      ingestRateLimitPerOrg: values.OUTBOX_INGEST_RATE_LIMIT_PER_ORG,
       logLevel: values.LOG_LEVEL,
       shutdownTimeoutMs: values.SHUTDOWN_TIMEOUT_MS,
       allowPrivateTargets: values.OUTBOX_ALLOW_PRIVATE_TARGETS,

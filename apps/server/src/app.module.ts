@@ -9,6 +9,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { ProblemFilter } from './http/problem.filter.js';
 import { LoggingModule } from './logging/logging.module.js';
+import { RedisModule } from './redis/redis.module.js';
 import { modulesForRoles } from './roles/role-modules.js';
 
 @Module({})
@@ -22,6 +23,7 @@ export class AppModule {
         ClockModule,
         LoggingModule.forRoot(config),
         DatabaseModule,
+        RedisModule,
         // In every role: its guard is global and deny-by-default.
         AuthModule,
         HealthModule,

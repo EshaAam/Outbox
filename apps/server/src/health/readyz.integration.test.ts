@@ -1,21 +1,18 @@
-import { type MigratedPostgres, startMigratedPostgres } from '@outbox/db/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { testConfig } from '../testing/test-config.js';
 
-// A throwaway, fully migrated Postgres container: never the dev database.
+// The shared, migrated Postgres from the global setup: never the dev database.
 const CONTAINER_START_TIMEOUT_MS = 180_000;
 
 describe('/readyz against a real PostgreSQL', () => {
-  let database: MigratedPostgres | undefined;
   let app: NestFastifyApplication | undefined;
 
   beforeAll(async () => {
-    database = await startMigratedPostgres();
-    app = await createApp(testConfig({ databaseUrl: database.url }));
+    app = await createApp(testConfig({ databaseUrl: inject('databaseUrl') }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   }, CONTAINER_START_TIMEOUT_MS);
@@ -24,19 +21,19 @@ describe('/readyz against a real PostgreSQL', () => {
   // error instead of a second, misleading one from teardown.
   afterAll(async () => {
     await app?.close();
-    await database?.stop();
   });
 
   function booted(): { app: NestFastifyApplication; url: string } {
-    if (!app || !database) throw new Error('setup did not complete');
-    return { app, url: database.url };
+    if (!app) throw new Error('setup did not complete');
+    return { app, url: inject('databaseUrl') };
   }
 
   it('returns 200 when Postgres answers', async () => {
     const response = await booted().app.inject({ method: 'GET', url: '/readyz' });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'ready', checks: { postgres: 'up' } });
+    // No Redis in this test: it is reported down, and readiness doesn't depend on it.
+    expect(response.json()).toEqual({ status: 'ready', checks: { postgres: 'up', redis: 'down' } });
   });
 
   it("answered through the server's own pool", async () => {

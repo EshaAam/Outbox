@@ -75,6 +75,10 @@ services:
       OUTBOX_ROLES: ${OUTBOX_ROLES:-api,dispatcher,worker}
       DATABASE_URL: postgres://${POSTGRES_USER:-outbox}:${POSTGRES_PASSWORD:-outbox}@postgres:5432/${POSTGRES_DB:-outbox}
       OUTBOX_API_KEY_PEPPER: ${OUTBOX_API_KEY_PEPPER:-dev-only-api-key-pepper-never-use-in-production}
+      # No depends_on for Redis: the server starts and ingests without it.
+      REDIS_URL: redis://redis:6379
+      OUTBOX_INGEST_RATE_LIMIT_PER_KEY: ${OUTBOX_INGEST_RATE_LIMIT_PER_KEY:-300}
+      OUTBOX_INGEST_RATE_LIMIT_PER_ORG: ${OUTBOX_INGEST_RATE_LIMIT_PER_ORG:-600}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
     ports:

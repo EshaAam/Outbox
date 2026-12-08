@@ -75,7 +75,10 @@ describe('booted app', () => {
     const response = await booted.inject({ method: 'GET', url: '/readyz' });
 
     expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ status: 'unavailable', checks: { postgres: 'down' } });
+    expect(response.json()).toEqual({
+      status: 'unavailable',
+      checks: { postgres: 'down', redis: 'down' },
+    });
   });
 });
 

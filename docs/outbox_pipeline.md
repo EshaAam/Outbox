@@ -13,6 +13,7 @@
 
 | Version | Change | Sections |
 |---|---|---|
+| v0.2.4 | Ingestion rate limiting counts per **fixed 60 s window** (what rate-limiter-flexible's Redis store provides), not a token bucket: up to 2× the limit can pass at a window edge, acceptable for abuse protection. Limits are per API key and per organization, from config; per-organization overrides come with hosted-demo quotas (M7). `/readyz` now reports `checks.redis` without depending on it. | §12.6, §13.2 |
 | v0.2.3 | Problem `type` URIs point to `docs/errors.md` in the public repository instead of an unowned `docs.outbox.dev` domain ($0 rule: no purchased domain). Request IDs are `req_<uuid>`, or a safe client-supplied `x-request-id`. | §13.1 |
 | v0.2.2 | Testing uses Vitest and Fastify `inject()` instead of Jest and Supertest: NestJS 12 ships only as ESM, and Jest's ESM support is still experimental (ADR-0002). | §4.1, §15.1 |
 | v0.2.1 | Layout updated to match M0: shared TypeScript/ESLint config lives in root files instead of config packages (ADR-0001), and the Compose file is `compose.yaml` at the repo root rather than under `infra/compose/`. `infra/` keeps service config files. | §4.3 |

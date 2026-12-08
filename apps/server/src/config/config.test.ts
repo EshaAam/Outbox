@@ -7,6 +7,7 @@ const PEPPER = 'a-test-pepper-that-is-at-least-32-bytes-long';
 const BASE = {
   DATABASE_URL: 'postgres://outbox:outbox@127.0.0.1:5432/outbox',
   OUTBOX_API_KEY_PEPPER: PEPPER,
+  REDIS_URL: 'redis://127.0.0.1:6379',
 };
 
 function ok(env: Record<string, string | undefined>): AppConfig {
@@ -30,6 +31,9 @@ describe('loadConfig: defaults', () => {
       port: 3000,
       databaseUrl: BASE.DATABASE_URL,
       apiKeyPepper: PEPPER,
+      redisUrl: BASE.REDIS_URL,
+      ingestRateLimitPerKey: 300,
+      ingestRateLimitPerOrg: 600,
       logLevel: 'info',
       shutdownTimeoutMs: 10000,
       allowPrivateTargets: false,
@@ -77,7 +81,7 @@ describe('loadConfig: DATABASE_URL', () => {
   );
 
   it('is required', () => {
-    expect(errors({ OUTBOX_API_KEY_PEPPER: PEPPER })).toEqual(['DATABASE_URL: is required']);
+    expect(errors({ ...BASE, DATABASE_URL: undefined })).toEqual(['DATABASE_URL: is required']);
   });
 
   it.each(['mysql://u:p@db/outbox', 'not a url', 'redis://localhost:6379'])('rejects %s', (url) => {
@@ -162,7 +166,7 @@ describe('loadConfig: secrets never appear in errors', () => {
 
 describe('loadConfig: OUTBOX_API_KEY_PEPPER', () => {
   it('is required', () => {
-    expect(errors({ DATABASE_URL: BASE.DATABASE_URL })).toEqual([
+    expect(errors({ ...BASE, OUTBOX_API_KEY_PEPPER: undefined })).toEqual([
       'OUTBOX_API_KEY_PEPPER: is required',
     ]);
   });
@@ -198,5 +202,40 @@ describe('loadConfig: OUTBOX_API_KEY_PEPPER', () => {
   it('never echoes the pepper in an error', () => {
     const short = 'secret-but-too-short';
     expect(errors({ ...BASE, OUTBOX_API_KEY_PEPPER: short }).join('\n')).not.toContain(short);
+  });
+});
+
+describe('loadConfig: REDIS_URL and rate limits', () => {
+  it('is required', () => {
+    expect(errors({ ...BASE, REDIS_URL: undefined })).toEqual(['REDIS_URL: is required']);
+  });
+
+  it.each(['redis://localhost:6379', 'rediss://user:pw@cache.example:6380/0'])(
+    'accepts %s',
+    (url) => {
+      expect(ok({ ...BASE, REDIS_URL: url }).redisUrl).toBe(url);
+    },
+  );
+
+  it('rejects other schemes without echoing the URL', () => {
+    const url = 'http://user:Redis-Secret-9@cache:6379';
+    const output = errors({ ...BASE, REDIS_URL: url });
+    expect(output).toEqual(['REDIS_URL: must be a redis:// or rediss:// URL']);
+    expect(output.join('\n')).not.toContain('Redis-Secret-9');
+  });
+
+  it('reads per-minute ingestion limits', () => {
+    const config = ok({
+      ...BASE,
+      OUTBOX_INGEST_RATE_LIMIT_PER_KEY: '50',
+      OUTBOX_INGEST_RATE_LIMIT_PER_ORG: '80',
+    });
+    expect([config.ingestRateLimitPerKey, config.ingestRateLimitPerOrg]).toEqual([50, 80]);
+  });
+
+  it.each(['0', '-5', '1.5', 'lots'])('rejects limit %s', (value) => {
+    expect(errors({ ...BASE, OUTBOX_INGEST_RATE_LIMIT_PER_KEY: value }).join('\n')).toMatch(
+      /^OUTBOX_INGEST_RATE_LIMIT_PER_KEY: /,
+    );
   });
 });

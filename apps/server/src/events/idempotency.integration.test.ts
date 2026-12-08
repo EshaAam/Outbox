@@ -1,14 +1,13 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { uuidFromTypeId } from '@outbox/contracts';
 import type { PrismaClient } from '@outbox/db';
-import { type MigratedPostgres, startMigratedPostgres } from '@outbox/db/testing';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { issueApiKey } from '../auth/issue-api-key.js';
 import { PRISMA } from '../database/database.module.js';
-import { TEST_API_KEY_PEPPER, testConfig } from '../testing/test-config.js';
+import { TEST_API_KEY_PEPPER, testConfig, uniqueSlug } from '../testing/test-config.js';
 
 interface Accepted {
   id: string;
@@ -18,18 +17,16 @@ interface Accepted {
 }
 
 describe('Idempotency-Key on POST /v1/events against a real PostgreSQL', () => {
-  let database: MigratedPostgres | undefined;
   let app: NestFastifyApplication | undefined;
   let sql: pg.Pool | undefined;
   const keys = { a1: '', a2: '', b: '' };
   const orgs = { a: '', b: '' };
 
   beforeAll(async () => {
-    database = await startMigratedPostgres();
-    app = await createApp(testConfig({ databaseUrl: database.url }));
+    app = await createApp(testConfig({ databaseUrl: inject('databaseUrl') }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    sql = new pg.Pool({ connectionString: database.url, max: 2 });
+    sql = new pg.Pool({ connectionString: inject('databaseUrl'), max: 2 });
 
     const prisma = app.get<PrismaClient>(PRISMA);
     const issue = async (organizationId: string) =>
@@ -40,8 +37,12 @@ describe('Idempotency-Key on POST /v1/events against a real PostgreSQL', () => {
           scopes: ['events:write'],
         })
       ).key;
-    orgs.a = (await prisma.organization.create({ data: { name: 'A', slug: 'org-a' } })).id;
-    orgs.b = (await prisma.organization.create({ data: { name: 'B', slug: 'org-b' } })).id;
+    orgs.a = (
+      await prisma.organization.create({ data: { name: 'A', slug: uniqueSlug('org-a') } })
+    ).id;
+    orgs.b = (
+      await prisma.organization.create({ data: { name: 'B', slug: uniqueSlug('org-b') } })
+    ).id;
     keys.a1 = await issue(orgs.a);
     keys.a2 = await issue(orgs.a);
     keys.b = await issue(orgs.b);
@@ -50,7 +51,6 @@ describe('Idempotency-Key on POST /v1/events against a real PostgreSQL', () => {
   afterAll(async () => {
     await sql?.end();
     await app?.close();
-    await database?.stop();
   });
 
   function post(body: unknown, idempotencyKey: string | undefined, apiKey = keys.a1) {
@@ -77,8 +77,10 @@ describe('Idempotency-Key on POST /v1/events against a real PostgreSQL', () => {
       `SELECT count(DISTINCT e.id) AS events, count(o.id) AS outbox
        FROM events e LEFT JOIN outbox_messages o
          ON o.organization_id = e.organization_id AND o.aggregate_id = e.id
-       WHERE e.idempotency_key = $1`,
-      [idempotencyKey],
+       WHERE e.idempotency_key = $1
+         -- This file's organizations only: other test files share the database.
+         AND e.organization_id = ANY($2::uuid[])`,
+      [idempotencyKey, [orgs.a, orgs.b]],
     );
     return { events: Number(rows[0]?.events), outbox: Number(rows[0]?.outbox) };
   }

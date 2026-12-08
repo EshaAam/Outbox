@@ -4,8 +4,8 @@ import type { AppConfig } from '../config/config.js';
 export const TEST_API_KEY_PEPPER = 'test-only-api-key-pepper-0123456789abcdef';
 
 /**
- * A valid config for in-process app tests. Defaults point at a database that
- * refuses connections (port 1); integration tests override `databaseUrl`.
+ * A valid config for in-process app tests. Defaults point at a database and a
+ * Redis that refuse connections (port 1); integration tests override them.
  */
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -15,6 +15,10 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port: 0,
     databaseUrl: 'postgres://outbox:outbox@127.0.0.1:1/outbox',
     apiKeyPepper: TEST_API_KEY_PEPPER,
+    // Nothing listens on port 1: Redis is "down" unless a test provides one.
+    redisUrl: 'redis://127.0.0.1:1',
+    ingestRateLimitPerKey: 10_000,
+    ingestRateLimitPerOrg: 10_000,
     logLevel: 'silent',
     shutdownTimeoutMs: 5000,
     allowPrivateTargets: false,
@@ -22,4 +26,9 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     failpoints: undefined,
     ...overrides,
   };
+}
+
+/** A slug no other test file will use, so files can share one database. */
+export function uniqueSlug(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }

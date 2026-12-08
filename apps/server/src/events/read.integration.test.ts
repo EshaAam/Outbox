@@ -1,15 +1,14 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { encodeTypeId } from '@outbox/contracts';
 import type { PrismaClient } from '@outbox/db';
-import { type MigratedPostgres, startMigratedPostgres } from '@outbox/db/testing';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { issueApiKey } from '../auth/issue-api-key.js';
 import type { ApiKeyScope } from '../auth/api-key.js';
 import { PRISMA } from '../database/database.module.js';
-import { TEST_API_KEY_PEPPER, testConfig } from '../testing/test-config.js';
+import { TEST_API_KEY_PEPPER, testConfig, uniqueSlug } from '../testing/test-config.js';
 
 interface Summary {
   id: string;
@@ -24,7 +23,6 @@ interface Page {
 }
 
 describe('GET /v1/events and /v1/events/{id} against a real PostgreSQL', () => {
-  let database: MigratedPostgres | undefined;
   let app: NestFastifyApplication | undefined;
   let sql: pg.Pool | undefined;
   const a = { id: '', apiKeyId: '', rw: '', writeOnly: '' };
@@ -32,11 +30,10 @@ describe('GET /v1/events and /v1/events/{id} against a real PostgreSQL', () => {
   const c = { id: '', apiKeyId: '', rw: '' };
 
   beforeAll(async () => {
-    database = await startMigratedPostgres();
-    app = await createApp(testConfig({ databaseUrl: database.url }));
+    app = await createApp(testConfig({ databaseUrl: inject('databaseUrl') }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    sql = new pg.Pool({ connectionString: database.url, max: 2 });
+    sql = new pg.Pool({ connectionString: inject('databaseUrl'), max: 2 });
 
     const prisma = app.get<PrismaClient>(PRISMA);
     const org = async (slug: string) =>
@@ -44,14 +41,14 @@ describe('GET /v1/events and /v1/events/{id} against a real PostgreSQL', () => {
     const key = (organizationId: string, scopes: [ApiKeyScope, ...ApiKeyScope[]]) =>
       issueApiKey(prisma, TEST_API_KEY_PEPPER, { organizationId, name: 'k', scopes });
 
-    a.id = await org('org-a');
+    a.id = await org(uniqueSlug('org-a'));
     const aKey = await key(a.id, ['events:write', 'events:read']);
     a.rw = aKey.key;
     a.apiKeyId = aKey.id;
     a.writeOnly = (await key(a.id, ['events:write'])).key;
-    b.id = await org('org-b');
+    b.id = await org(uniqueSlug('org-b'));
     b.rw = (await key(b.id, ['events:write', 'events:read'])).key;
-    c.id = await org('org-c');
+    c.id = await org(uniqueSlug('org-c'));
     const cKey = await key(c.id, ['events:read']);
     c.rw = cKey.key;
     c.apiKeyId = cKey.id;
@@ -60,7 +57,6 @@ describe('GET /v1/events and /v1/events/{id} against a real PostgreSQL', () => {
   afterAll(async () => {
     await sql?.end();
     await app?.close();
-    await database?.stop();
   });
 
   function db(): pg.Pool {

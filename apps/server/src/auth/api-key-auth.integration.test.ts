@@ -1,13 +1,12 @@
 import { Controller, Get, Module } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { PrismaClient } from '@outbox/db';
-import { type MigratedPostgres, startMigratedPostgres } from '@outbox/db/testing';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { PRISMA } from '../database/database.module.js';
-import { TEST_API_KEY_PEPPER, testConfig } from '../testing/test-config.js';
+import { TEST_API_KEY_PEPPER, testConfig, uniqueSlug } from '../testing/test-config.js';
 import { hashApiKey } from './api-key.js';
 import type { AuthContext } from './api-key-auth.service.js';
 import { Auth, RequireScopes } from './auth.decorators.js';
@@ -38,7 +37,6 @@ class AuthFixtureController {
 class AuthFixtureModule {}
 
 describe('API key authentication against a real PostgreSQL', () => {
-  let database: MigratedPostgres | undefined;
   let app: NestFastifyApplication | undefined;
   let sql: pg.Pool | undefined;
   const org = { a: '', b: '' };
@@ -46,17 +44,20 @@ describe('API key authentication against a real PostgreSQL', () => {
   const ids = { write: '' };
 
   beforeAll(async () => {
-    database = await startMigratedPostgres();
-    app = await createApp(testConfig({ databaseUrl: database.url }), {
+    app = await createApp(testConfig({ databaseUrl: inject('databaseUrl') }), {
       imports: [AuthFixtureModule],
     });
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    sql = new pg.Pool({ connectionString: database.url, max: 2 });
+    sql = new pg.Pool({ connectionString: inject('databaseUrl'), max: 2 });
 
     const prisma = app.get<PrismaClient>(PRISMA);
-    org.a = (await prisma.organization.create({ data: { name: 'A', slug: 'org-a' } })).id;
-    org.b = (await prisma.organization.create({ data: { name: 'B', slug: 'org-b' } })).id;
+    org.a = (
+      await prisma.organization.create({ data: { name: 'A', slug: uniqueSlug('org-a') } })
+    ).id;
+    org.b = (
+      await prisma.organization.create({ data: { name: 'B', slug: uniqueSlug('org-b') } })
+    ).id;
     const issue = (organizationId: string, scopes: Parameters<typeof issueApiKey>[2]['scopes']) =>
       issueApiKey(prisma, TEST_API_KEY_PEPPER, { organizationId, name: 'test', scopes });
 
@@ -86,7 +87,6 @@ describe('API key authentication against a real PostgreSQL', () => {
   afterAll(async () => {
     await sql?.end();
     await app?.close();
-    await database?.stop();
   });
 
   function db(): pg.Pool {
