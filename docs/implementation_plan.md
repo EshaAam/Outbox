@@ -160,7 +160,7 @@ flowchart LR
   - Generation property tests: format regex, alphabet, and uniqueness over 10,000 keys.
   - The server image still builds, starts and passes `/readyz`.
 
-#### M1.3: `events` and `outbox_messages` tables · `Ready`
+#### M1.3: `events` and `outbox_messages` tables · `Done` (2026-12-08)
 - **Scope:**
   - Migration for `events`: `id`, `organization_id`, `event_type` (CHECK against the §7.3 regex), `payload jsonb`, `payload_bytes` (CHECK ≤ 262144), `idempotency_key` (CHECK 1–255 characters), `request_hash bytea`, `api_key_id`, `occurred_at`, `created_at`.
     - Composite FK `(organization_id, api_key_id) → api_keys (organization_id, id)`.
@@ -174,7 +174,7 @@ flowchart LR
   - an event whose `api_key_id` belongs to another organization (composite FK);
   - an outbox row pointing at another organization's event.
 
-#### M1.4: `POST /v1/events` · `Backlog` (needs M1.3)
+#### M1.4: `POST /v1/events` · `Ready`
 - **Scope:**
   - Create `packages/contracts` with Zod schemas for the ingest request and response, the event-type rule, and the problem shape.
   - Server-side Zod pipe (D3).
@@ -257,6 +257,38 @@ M2–M7 are defined in [outbox_pipeline.md §18.2](outbox_pipeline.md).
 ## Progress log
 
 Newest first. Each entry: date, task, outcome, evidence (commands and results), follow-ups.
+
+- **2026-12-08: M1.3 Done.** `events` and `outbox_messages` tables. Migrations `…_events_and_outbox` and `…_fix_events_request_hash_check`.
+  - **`events`:**
+    - CHECKs for the event-type regex (at most 200 characters), an object payload, `payload_bytes` between 2 and 262,144, a key of 1–255 characters, and a 32-byte hash required whenever a key is set.
+    - The composite FK `(organization_id, api_key_id) → api_keys` keeps an event's key in its own organization.
+    - `UNIQUE (organization_id, idempotency_key)`, plus `UNIQUE (organization_id, id)` and a `(organization_id, created_at DESC, id DESC)` index for listing.
+  - **`outbox_messages`:** `id` is `GENERATED ALWAYS AS IDENTITY`, as the design specifies (Prisma's default would have been `BIGSERIAL`). A CHECK restricts `kind`. The composite FK `(organization_id, aggregate_id) → events` has `ON DELETE CASCADE`.
+
+  Decisions:
+  - **The idempotency unique constraint is a plain `UNIQUE`, not the design's partial one.** Postgres treats NULLs as distinct, so it behaves identically: events without a key never conflict. Prisma models it natively, so there's no drift, and `ON CONFLICT (organization_id, idempotency_key)` works.
+  - **`request_hash` is nullable.** It's required only with a key, which M1.5 adds.
+
+  Found while building:
+  - **A real bug, caught by the new test.** The first `events_request_hash_check` was `idempotency_key IS NULL OR octet_length(request_hash) = 32`. With a key and no hash, `octet_length(NULL)` is NULL, so the CHECK result is NULL, which Postgres counts as **satisfied**.
+    - The migration had already been applied to the dev database, so per CLAUDE.md it was **fixed in a new migration** rather than edited.
+    - The fix adds an explicit `request_hash IS NOT NULL`.
+    - The other CHECKs were audited for the same trap. All are on `NOT NULL` columns or have an explicit `IS NOT NULL`, except the optional `idempotency_key`, where NULL passing is intended.
+  - A shell quoting slip dropped a word from a schema doc comment; it was caught by reviewing the file and fixed.
+
+  Evidence:
+  - Both migrations applied to the dev database. `prisma migrate diff --exit-code` reports "No difference detected", including for the identity column.
+  - **`packages/db` tests (4 files, 39 tests; 20 of them new constraint tests):**
+    - a valid event plus outbox row;
+    - 5 malformed event types rejected (`23514`), five segments accepted;
+    - `payload_bytes` 262,145 rejected; 4 non-object payloads rejected;
+    - a key without a hash rejected (the regression test; it failed before the fix);
+    - a duplicate key within one organization rejected (`23505`), the same key in another organization allowed, and unlimited events without a key;
+    - another organization's API key rejected (`23503`, the composite FK);
+    - an outbox row pointing at another organization's event rejected (`23503`);
+    - an unknown `kind` rejected;
+    - an explicit outbox ID rejected (`428C9`, GENERATED ALWAYS).
+  - The migration test counts folders, so it covers all four migrations.
 
 - **2026-12-08: M1.2 Done.** API keys and authentication are in place.
   - **Migration `api_keys`:** CHECK constraints for known scopes, non-empty scopes, prefix format, a 32-byte hash and the name length. `UNIQUE (organization_id, id)` is the target for later composite FKs.

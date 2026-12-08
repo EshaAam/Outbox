@@ -25,6 +25,7 @@ model Organization {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   apiKeys ApiKey[]
+  events  Event[]
 
   @@map("organizations")
 }
@@ -47,9 +48,61 @@ model ApiKey {
   lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  events       Event[]
 
   /// Target for composite foreign keys from tenant tables (e.g. events), so the
   /// database rejects a reference to another organization's key.
   @@unique([organizationId, id])
   @@map("api_keys")
+}
+
+/// An immutable fact submitted by a producer (design §7.3). The relay's
+/// dispatched_at/fanout_count columns arrive with the relay (M2). Event-type,
+/// payload-size, payload-shape and idempotency rules are CHECK constraints in
+/// the migration.
+model Event {
+  id             String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  eventType      String    @map("event_type")
+  /// The producer's "data" object.
+  payload        Json
+  payloadBytes   Int       @map("payload_bytes")
+  idempotencyKey String?   @map("idempotency_key")
+  /// SHA-256 of the canonical request; required whenever idempotencyKey is set.
+  requestHash    Bytes?    @map("request_hash")
+  apiKeyId       String    @map("api_key_id") @db.Uuid
+  occurredAt     DateTime? @map("occurred_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /// Composite FK: the key must belong to the same organization as the event.
+  apiKey         ApiKey          @relation(fields: [organizationId, apiKeyId], references: [organizationId, id], onDelete: Restrict)
+  outboxMessages OutboxMessage[]
+
+  /// Ingestion idempotency (design §9.1, §11.3). Postgres treats NULLs as
+  /// distinct, so events without a key never conflict: equivalent to the
+  /// design's partial index, and usable by ON CONFLICT.
+  @@unique([organizationId, idempotencyKey])
+  /// Target for composite foreign keys from children (outbox_messages, later deliveries).
+  @@unique([organizationId, id])
+  /// Listing with keyset pagination (M1.6).
+  @@index([organizationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("events")
+}
+
+/// "Something must happen asynchronously", written in the same transaction as
+/// the change that requires it (design §7.3, §9.1). The relay's columns
+/// (processed_at, available_at, relay_attempts, last_error) and its partial
+/// index arrive with the relay (M2); traceparent arrives with tracing (M6).
+model OutboxMessage {
+  id             BigInt   @id @default(autoincrement())
+  kind           String
+  organizationId String   @map("organization_id") @db.Uuid
+  aggregateId    String   @map("aggregate_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// Composite FK: an outbox row can only point at its own organization's event.
+  event Event @relation(fields: [organizationId, aggregateId], references: [organizationId, id], onDelete: Cascade)
+
+  @@map("outbox_messages")
 }
